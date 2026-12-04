@@ -1,3 +1,5 @@
+using QuickMinecraftDownloader.Services;
+
 namespace QuickMinecraftDownloader
 {
     internal static class Program
@@ -6,12 +8,20 @@ namespace QuickMinecraftDownloader
         ///  The main entry point for the application.
         /// </summary>
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
-            // To customize application configuration such as set high DPI settings or default font,
-            // see https://aka.ms/applicationconfiguration.
             ApplicationConfiguration.Initialize();
-            Application.Run(new Form1());
+            InstallationRequest? installation;
+            try
+            {
+                installation = InstallationRequest.ParseArguments(args);
+            }
+            catch (ArgumentException ex)
+            {
+                MessageBox.Show(ex.Message, "无法恢复安装", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Application.Run(new Form1(installation));
         }
     }
 }

@@ -16,10 +16,73 @@ namespace QuickMinecraftDownloader
     {
         private JsonRepository<MemoryItem> _db;
         private List<VersionEntry> _cachedVersions;
+        private bool _installationInProgress;
 
-        public Form1()
+        private void SetInstallationState(bool installing)
+        {
+            _installationInProgress = installing;
+            开始安装.Enabled = 整合包ToolStripMenuItem.Enabled = !installing;
+            输出文件夹.Enabled = 选择文件夹.Enabled = 扫描文件夹.Enabled = !installing;
+            GameVers.Enabled = GameVerPanel.Enabled = 刷新GameVer.Enabled = !installing;
+            ModLoaderPanel.Enabled = !installing;
+            加载器版本.Enabled = !installing && !无加载器.Checked;
+            Cursor = installing ? Cursors.WaitCursor : Cursors.Default;
+        }
+
+        public Form1() : this(null)
+        {
+        }
+
+        internal Form1(InstallationRequest? installation)
         {
             InitializeComponent();
+            if (installation is not null)
+                Shown += async (_, _) => await ResumeInstallationAsync(installation);
+        }
+
+        private bool RestartForInstallationIfNeeded(InstallationRequest installation)
+        {
+            if (InstallationElevation.IsAdministrator()) return false;
+            try
+            {
+                AppendLogMessage("正在请求管理员权限，请在 Windows 提示中确认...");
+                if (InstallationElevation.TryRestartAsAdministrator(installation))
+                    Close();
+                else
+                    AppendLogMessage("已取消管理员授权，尚未开始安装。可以再次点击安装重试。");
+            }
+            catch (Exception ex)
+            {
+                AppendLogMessage("请求管理员权限失败：" + ex.Message);
+                MessageBox.Show(this, "请求管理员权限失败：" + ex.Message,
+                    "无法开始安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return true;
+        }
+
+        private async Task ResumeInstallationAsync(InstallationRequest installation)
+        {
+            // 恢复进程只执行一次；未成功提权时不反复弹出 UAC。
+            if (!InstallationElevation.IsAdministrator())
+            {
+                MessageBox.Show(this, "未获得管理员权限，请点击安装并在 Windows 提示中允许授权。",
+                    "无法恢复安装", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            var folders = 输出文件夹.Items.Cast<string>().ToList();
+            if (!folders.Contains(installation.OutputFolder, StringComparer.OrdinalIgnoreCase))
+                folders.Add(installation.OutputFolder);
+            输出文件夹.DataSource = folders;
+            输出文件夹.SelectedItem = folders.First(path =>
+                string.Equals(path, installation.OutputFolder, StringComparison.OrdinalIgnoreCase));
+            if (installation.ModpackPath is not null)
+            {
+                await InstallModpackAsync(installation.ModpackPath, installation.OutputFolder);
+            }
+            else
+            {
+                await InstallGameAsync(installation);
+            }
         }
 
         private Image[] _frames;
@@ -167,7 +230,7 @@ namespace QuickMinecraftDownloader
             finally
             {
                 输出文件夹.DropDownStyle = ComboBoxStyle.DropDownList;
-                扫描文件夹.Enabled = 开始安装.Enabled = true;
+                扫描文件夹.Enabled = 开始安装.Enabled = !_installationInProgress;
                 Cursor = Cursors.Default;
             }
         }
@@ -202,7 +265,7 @@ namespace QuickMinecraftDownloader
             finally
             {
                 GameVers.DropDownStyle = ComboBoxStyle.DropDownList;
-                刷新GameVer.Enabled = 开始安装.Enabled = true;
+                刷新GameVer.Enabled = 开始安装.Enabled = !_installationInProgress;
                 Cursor = Cursors.Default;
             }
         }
@@ -326,6 +389,7 @@ namespace QuickMinecraftDownloader
 
         private async void 开始安装_Click(object sender, EventArgs e)
         {
+            if (_installationInProgress) return;
             // ---- 校验（不变）----
             if (GameVers.SelectedItem == null ||
                 GameVers.SelectedItem.ToString() == "未找到匹配版本")
@@ -362,35 +426,54 @@ namespace QuickMinecraftDownloader
                 loaderVersion = 加载器版本.SelectedItem.ToString();
             }
 
-            // ---- 准备 UI ----
-            开始安装.Enabled = false;
-            Cursor = Cursors.WaitCursor;
+            var installation = new InstallationRequest(selectedFolder, MinecraftVersion: versionId,
+                LoaderName: useLoader ? GetSelectedLoaderName() ?? "" : "",
+                LoaderVersion: loaderVersion ?? "");
+            if (RestartForInstallationIfNeeded(installation)) return;
+            await InstallGameAsync(installation);
+        }
+
+        private async Task InstallGameAsync(InstallationRequest installation)
+        {
+            string selectedFolder = installation.OutputFolder;
+            string versionId = installation.MinecraftVersion!;
+            string selectedLoaderName = installation.LoaderName;
+            string loaderVersion = installation.LoaderVersion;
+            bool useLoader = selectedLoaderName.Length > 0;
+            // 安装期间固定输入，避免异步安装被另一个操作切换目录或版本。
+            SetInstallationState(true);
             安装进度.Style = ProgressBarStyle.Blocks;
             安装进度.Value = 0;
+            子进度.Visible = false;
+            日志.Clear();
+            ReplaceLogProgress($"正在准备安装 Minecraft {versionId}...");
 
             //Animate
             _currentFrame = 0;            // 重置到第一张
-           // 堆肥桶.Image = _frames[0]; // 立刻显示第一张（避免等 200ms 才有画面）
+                                          // 堆肥桶.Image = _frames[0]; // 立刻显示第一张（避免等 200ms 才有画面）
             timer1.Start();
 
             try
             {
+                var entry = _cachedVersions?.FirstOrDefault(v => v.Id == versionId)
+                    ?? (await VersionManifestService.GetAsync()).Versions.FirstOrDefault(v => v.Id == versionId)
+                    ?? throw new InvalidOperationException($"无法从 Minecraft 官方版本清单中找到 {versionId}。");
                 string mcDir = EnsureMinecraftDir(selectedFolder);
 
                 // ---- 阶段 1：原版下载，0~70% ----
                 await InstallVersionAsync(entry, mcDir, (percent, msg) =>
                 {
-                    this.Invoke(new Action(() =>
+                    PostToUi(() =>
                     {
                         int v = (int)(Math.Max(0, Math.Min(100, percent)) * 0.7);
                         安装进度.Value = v;
-                    }));
-                });
+                    });
+                }, progress => UpdateDownloadProgress(progress, showSubProgress: false));
 
                 // ---- 阶段 2：加载器安装，70~100% ----
                 if (useLoader)
                 {
-                    string loaderName = GetSelectedLoaderName();
+                    string loaderName = selectedLoaderName;
 
                     // 加载器 installer 下载映射到 70~90
                     const int basePercent = 70;
@@ -416,7 +499,7 @@ namespace QuickMinecraftDownloader
                 安装进度.Style = ProgressBarStyle.Blocks;
                 安装进度.Value = 100;
 
-                string suffix = useLoader ? $" + {GetSelectedLoaderName()} {loaderVersion}" : "";
+                string suffix = useLoader ? $" + {selectedLoaderName} {loaderVersion}" : "";
                 MessageBox.Show($"版本 {versionId}{suffix} 安装完成！\n位置：{mcDir}", "完成");
             }
             catch (Exception ex)
@@ -425,13 +508,14 @@ namespace QuickMinecraftDownloader
                 // 👇 添加这两行，让进度条归零并恢复块状样式
                 安装进度.Style = ProgressBarStyle.Blocks;
                 安装进度.Value = 0;
+                子进度.Visible = false;
             }
             finally
             {
-                开始安装.Enabled = true;
-                Cursor = Cursors.Default;
+                SetInstallationState(false);
                 timer1.Stop();
                 堆肥桶.Image = Properties.Resources.堆肥桶_full;
+                子进度.Visible = false;
 
                 SaveLastFolder();
             }
@@ -518,7 +602,10 @@ namespace QuickMinecraftDownloader
         /// <param name="report">进度回调（在后台线程调用）</param>
         /// <param name="report">进度回调 (百分比, 文字)，在后台线程调用</param>
         private async Task InstallVersionAsync(
-            VersionEntry entry, string mcDir, Action<int, string> report)
+            VersionEntry entry,
+            string mcDir,
+            Action<int, string> report,
+            Action<DownloadProgressInfo>? reportDownloadProgress = null)
         {
             string versionDir = Path.Combine(mcDir, "versions", entry.Id);
             Directory.CreateDirectory(versionDir);
@@ -546,6 +633,9 @@ namespace QuickMinecraftDownloader
             // ---- 阶段 2：client jar（占 10~100%）----
             report(10, $"下载 {entry.Id}.jar ...");
             string jarPath = Path.Combine(versionDir, entry.Id + ".jar");
+            var downloadTimer = Stopwatch.StartNew();
+            long lastReportedBytes = 0;
+            long lastReportedMilliseconds = 0;
 
             using (var response = await _http.GetAsync(
                 clientUrl, HttpCompletionOption.ResponseHeadersRead))
@@ -566,17 +656,137 @@ namespace QuickMinecraftDownloader
                     await fs.WriteAsync(buffer, 0, read);
                     readTotal += read;
 
-                    if (total.HasValue && total.Value > 0)
+                    long elapsedMilliseconds = downloadTimer.ElapsedMilliseconds;
+                    if (elapsedMilliseconds - lastReportedMilliseconds >= 250 ||
+                        (total.HasValue && total.Value > 0 && readTotal >= total.Value))
                     {
-                        // 映射到 10~100
-                        int percent = 10 + (int)(readTotal * 90 / total.Value);
-                        report(percent, $"{entry.Id}.jar 下载中 {percent}%");
+                        if (total.HasValue && total.Value > 0)
+                        {
+                            int percent = 10 + (int)(readTotal * 90 / total.Value);
+                            report(percent, $"{entry.Id}.jar 下载中 {percent}%");
+                        }
+
+                        long elapsed = elapsedMilliseconds - lastReportedMilliseconds;
+                        double bytesPerSecond = elapsed > 0
+                            ? (readTotal - lastReportedBytes) * 1000d / elapsed
+                            : 0;
+                        reportDownloadProgress?.Invoke(new DownloadProgressInfo(
+                            entry.Id + ".jar",
+                            readTotal,
+                            total,
+                            bytesPerSecond,
+                            0,
+                            1));
+                        lastReportedBytes = readTotal;
+                        lastReportedMilliseconds = elapsedMilliseconds;
                     }
                 }
             }
 
+            long downloadedJarSize = new FileInfo(jarPath).Length;
+            reportDownloadProgress?.Invoke(new DownloadProgressInfo(
+                entry.Id + ".jar",
+                downloadedJarSize,
+                downloadedJarSize,
+                0,
+                1,
+                1,
+                IsComplete: true));
             report(100, $"{entry.Id} 下载完成");
         }
+
+        private void PostToUi(Action update)
+        {
+            if (IsDisposed || !IsHandleCreated)
+                return;
+
+            if (InvokeRequired)
+                BeginInvoke(update);
+            else
+                update();
+        }
+
+        private void ReplaceLogProgress(string message)
+        {
+            PostToUi(() =>
+            {
+                int lineStart = 日志.Text.LastIndexOf('\n') + 1;
+                日志.Select(lineStart, 日志.TextLength - lineStart);
+                日志.SelectedText = message;
+                日志.SelectionStart = 日志.TextLength;
+                日志.ScrollToCaret();
+            });
+        }
+
+        private void AppendLogMessage(string message)
+        {
+            PostToUi(() =>
+            {
+                if (日志.TextLength > 0 && 日志.Text[日志.TextLength - 1] != '\n')
+                    日志.AppendText(Environment.NewLine);
+                日志.AppendText(message + Environment.NewLine);
+                日志.SelectionStart = 日志.TextLength;
+                日志.ScrollToCaret();
+            });
+        }
+
+        private void UpdateDownloadProgress(DownloadProgressInfo progress, bool showSubProgress)
+        {
+            PostToUi(() =>
+            {
+                if (showSubProgress)
+                    子进度.Visible = true;
+                else
+                    子进度.Visible = false;
+
+                int percent = progress.IsComplete
+                    ? 100
+                    : progress.TotalBytes is > 0
+                    ? (int)Math.Min(100, progress.BytesRead * 100d / progress.TotalBytes.Value)
+                    : 0;
+
+                if (showSubProgress)
+                {
+                    if (progress.TotalBytes is > 0)
+                    {
+                        子进度.Style = ProgressBarStyle.Blocks;
+                        子进度.Value = Math.Clamp(percent, 0, 100);
+                    }
+                    else
+                    {
+                        子进度.Style = ProgressBarStyle.Marquee;
+                    }
+                }
+
+                string fileName = Path.GetFileNameWithoutExtension(progress.FileName);
+                string progressText = progress.TotalFiles > 0
+                    ? $"({Math.Min(progress.CompletedFiles + (progress.IsComplete ? 0 : 1), progress.TotalFiles)}/{progress.TotalFiles}) {fileName} "
+                    : $"{fileName} ";
+                progressText += progress.TotalBytes is > 0 ? $"{percent}%" : "?%";
+                progressText += $" {FormatMegabytes(progress.BytesRead)}/";
+                progressText += progress.TotalBytes is > 0
+                    ? $"{FormatMegabytes(progress.TotalBytes.Value)}MB"
+                    : "?MB";
+                progressText += $" {progress.BytesPerSecond * 8 / 1024 / 1024:0.#}Mbps";
+
+                if (progress.IsComplete)
+                {
+                    if (showSubProgress)
+                    {
+                        子进度.Style = ProgressBarStyle.Blocks;
+                        子进度.Value = 100;
+                    }
+                    AppendLogMessage(progressText);
+                }
+                else
+                {
+                    ReplaceLogProgress(progressText);
+                }
+            });
+        }
+
+        private static string FormatMegabytes(long bytes) =>
+            (bytes / (1024d * 1024d)).ToString("0.#");
 
 
 
@@ -584,16 +794,27 @@ namespace QuickMinecraftDownloader
     string loaderName, string mcVersion, string loaderVersion,
     string mcDir, Action<ProgressBarStyle, int, string> updateUi)
         {
+            if (loaderName is "Forge" or "NeoForge")
+            {
+                // Forge 系安装器要求启动器目录已初始化；不覆盖已有配置。
+                var profiles = await ModpackInstance.ReadLauncherProfilesAsync(mcDir);
+                string profilesPath = ModpackInstance.GetLauncherProfilesPath(mcDir);
+                if (!File.Exists(profilesPath))
+                    await ModpackInstance.WriteJsonAsync(mcDir, profilesPath, profiles);
+            }
             switch (loaderName)
             {
                 case "Forge":
                     await InstallForgeAsync(mcVersion, loaderVersion, mcDir, updateUi);
                     break;
                 case "NeoForge":
-                    await InstallNeoForgeAsync(loaderVersion, mcDir, updateUi);
+                    await InstallNeoForgeAsync(mcVersion, loaderVersion, mcDir, updateUi);
                     break;
                 case "Fabric":
-                    await InstallFabricAsync(mcVersion, loaderVersion, mcDir, updateUi);
+                case "Quilt":
+                    updateUi(ProgressBarStyle.Marquee, 0, $"正在安装 {loaderName} {loaderVersion}...");
+                    await InstalledVersionService.InstallLightweightLoaderAsync(mcDir, mcVersion, loaderName, loaderVersion);
+                    updateUi(ProgressBarStyle.Blocks, 100, $"{loaderName} {loaderVersion} 安装完成");
                     break;
                 case "Optifine":
                     await InstallOptifineAsync(mcVersion, loaderVersion, mcDir, updateUi);
@@ -601,14 +822,15 @@ namespace QuickMinecraftDownloader
                 default:
                     throw new ArgumentException($"未知加载器：{loaderName}");
             }
+            if (loaderName != "Optifine")
+                await InstalledVersionService.FindAsync(mcDir, mcVersion, loaderName, loaderVersion);
         }
 
         private async Task InstallForgeAsync(
     string mcVersion, string forgeVersion, string mcDir,
     Action<ProgressBarStyle, int, string> updateUi)
         {
-            // 组合完整版本号，例如：26.2-52.0.1
-            string fullVersion = forgeVersion;
+            string fullVersion = InstalledVersionService.GetForgeArtifactVersion(mcVersion, forgeVersion);
 
             string installerName = $"forge-{fullVersion}-installer.jar";
 
@@ -625,7 +847,7 @@ namespace QuickMinecraftDownloader
 
             updateUi(ProgressBarStyle.Blocks, 0, $"准备下载 Forge {fullVersion} 安装包...");
 
-            string installerPath = Path.Combine(Path.GetTempPath(), installerName);
+            string installerPath = Path.Combine(Path.GetTempPath(), $"qmcd-{Guid.NewGuid():N}-{installerName}");
 
             // 使用多源回退下载
             await DownloadFileWithFallbackAsync(downloadUrls, installerPath, percent =>
@@ -643,15 +865,19 @@ namespace QuickMinecraftDownloader
         }
 
         private async Task InstallNeoForgeAsync(
-    string neoVersion, string mcDir,
+    string mcVersion, string neoVersion, string mcDir,
     Action<ProgressBarStyle, int, string> updateUi)
         {
             updateUi(ProgressBarStyle.Blocks, 0, "准备 NeoForge 安装包...");
 
-            string installerName = $"neoforge-{neoVersion}-installer.jar";
-            string installerUrl = $"https://maven.neoforged.net/releases/net/neoforged/neoforge/" +
-                                  $"{neoVersion}/{installerName}";
-            string installerPath = Path.Combine(Path.GetTempPath(), installerName);
+            // NeoForge 1.20.1 仍使用 forge artifact，后续版本才使用 neoforge。
+            string artifact = mcVersion == "1.20.1" ? "forge" : "neoforge";
+            string artifactVersion = mcVersion == "1.20.1"
+                ? InstalledVersionService.GetForgeArtifactVersion(mcVersion, neoVersion) : neoVersion;
+            string installerName = $"{artifact}-{artifactVersion}-installer.jar";
+            string installerUrl = $"https://maven.neoforged.net/releases/net/neoforged/{artifact}/" +
+                                  $"{artifactVersion}/{installerName}";
+            string installerPath = Path.Combine(Path.GetTempPath(), $"qmcd-{Guid.NewGuid():N}-{installerName}");
 
             int lastPercent = -1;
             await DownloadFileAsync(installerUrl, installerPath, percent =>
@@ -666,33 +892,6 @@ namespace QuickMinecraftDownloader
 
             File.Delete(installerPath);
             updateUi(ProgressBarStyle.Blocks, 100, "NeoForge 安装完成");
-        }
-
-        private async Task InstallFabricAsync(
-    string mcVersion, string loaderVersion, string mcDir,
-    Action<ProgressBarStyle, int, string> updateUi)
-        {
-            updateUi(ProgressBarStyle.Blocks, 0, "准备 Fabric 安装包...");
-
-            string installerUrl = "https://maven.fabricmc.net/net/fabricmc/fabric-installer/" +
-                                  "0.11.2/fabric-installer-0.11.2.jar";
-            string installerPath = Path.Combine(Path.GetTempPath(), "fabric-installer.jar");
-
-            int lastPercent = -1;
-            await DownloadFileAsync(installerUrl, installerPath, percent =>
-            {
-                if (percent == lastPercent) return;
-                lastPercent = percent;
-                updateUi(ProgressBarStyle.Blocks, percent, $"下载 Fabric installer {percent}%");
-            });
-
-            updateUi(ProgressBarStyle.Marquee, 0, "正在运行 Fabric 安装器...");
-            string args = $"client -dir \"{mcDir}\" -mcversion {mcVersion} " +
-                          $"-loader {loaderVersion} -noprofile";
-            await RunJavaInstallerAsync(installerPath, args);
-
-            File.Delete(installerPath);
-            updateUi(ProgressBarStyle.Blocks, 100, "Fabric 安装完成");
         }
 
 
@@ -768,6 +967,7 @@ namespace QuickMinecraftDownloader
             {
                 FileName = javaExe,
                 Arguments = $"-jar \"{jarPath}\" {arguments}",
+                WorkingDirectory = Path.GetDirectoryName(jarPath)!,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -793,7 +993,7 @@ namespace QuickMinecraftDownloader
             string stderr = await stderrTask;
 
             if (process.ExitCode != 0)
-                throw new Exception($"安装器退出码 {process.ExitCode}：{stderr}");
+                throw new Exception($"安装器退出码 {process.ExitCode}：{stderr}\n{stdout}");
         }
 
         private string FindJavaExe()
@@ -1031,8 +1231,117 @@ namespace QuickMinecraftDownloader
             堆肥桶.Image = _frames[_currentFrame];
             // 1. 索引加 1
 
-            _currentFrame +=1;
+            _currentFrame += 1;
+        }
+
+        private async void 整合包ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (_installationInProgress) return;
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Filter = "Modrinth 整合包 (*.mrpack)|*.mrpack";
+                ofd.Title = "请选择整合包文件";
+
+                if (ofd.ShowDialog() != DialogResult.OK) return;
+
+                string modpackPath = ofd.FileName;
+
+                string selectedFolder = 输出文件夹.Text.Trim();
+                if (string.IsNullOrWhiteSpace(selectedFolder))
+                {
+                    MessageBox.Show("请先选择输出文件夹。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                var installation = new InstallationRequest(selectedFolder, ModpackPath: modpackPath);
+                if (RestartForInstallationIfNeeded(installation)) return;
+                await InstallModpackAsync(modpackPath, selectedFolder);
+            }
+        }
+
+        private async Task InstallModpackAsync(string modpackPath, string selectedFolder)
+        {
+            SetInstallationState(true);
+            _currentFrame = 0;
+            timer1.Start();
+            安装进度.Style = ProgressBarStyle.Blocks;
+            安装进度.Value = 0;
+            子进度.Visible = false;
+            日志.Clear();
+            ReplaceLogProgress("正在准备安装整合包...");
+            bool installSucceeded = false;
+
+            try
+            {
+                string mcDir = EnsureMinecraftDir(selectedFolder);
+
+                // 调用总调度器
+                var result = await ModpackInstaller.InstallAsync(
+                    modpackPath,
+                    mcDir,
+                    (percent, msg) =>
+                    {
+                        PostToUi(() =>
+                        {
+                            安装进度.Style = ProgressBarStyle.Blocks;
+                            int v = Math.Max(0, Math.Min(100, percent));
+                            安装进度.Value = v;
+                        });
+
+                        if (!msg.StartsWith("(", StringComparison.Ordinal) &&
+                            !msg.Contains("下载中", StringComparison.Ordinal))
+                            ReplaceLogProgress(msg);
+                    },
+                    // 传入游戏本体和加载器的安装委托
+                    async (mcVersion, loaderName, loaderVersion, progressCallback) =>
+                    {
+                        var entry = _cachedVersions?.FirstOrDefault(v => v.Id == mcVersion)
+                            ?? (await VersionManifestService.GetAsync()).Versions.FirstOrDefault(v => v.Id == mcVersion);
+                        if (entry == null)
+                            throw new InvalidOperationException($"无法从 Minecraft 官方版本清单中找到 {mcVersion}。");
+
+                        bool hasLoader = !string.IsNullOrEmpty(loaderName) && !string.IsNullOrEmpty(loaderVersion);
+                        await InstallVersionAsync(entry, mcDir, (p, m) =>
+                        {
+                            progressCallback(hasLoader ? (int)(p * 0.7) : p, m);
+                        }, progress => UpdateDownloadProgress(progress, showSubProgress: false));
+
+                        if (hasLoader)
+                        {
+                            await InstallLoaderAsync(loaderName, mcVersion, loaderVersion, mcDir, (style, p, m) =>
+                            {
+                                progressCallback(70 + (int)(Math.Clamp(p, 0, 100) * 0.3), m);
+                            });
+                        }
+                    },
+                    progress => UpdateDownloadProgress(progress, showSubProgress: true));
+
+                installSucceeded = true;
+                安装进度.Value = 100;
+                AppendLogMessage($"安装完成：{result.Name} {result.Version}\n游戏目录：{result.GameDirectory}");
+                SaveLastFolder();
+                MessageBox.Show($"整合包 {result.Name} {result.Version} 安装成功！\n" +
+                    $"Minecraft {result.MinecraftVersion}" +
+                    (result.LoaderName.Length > 0 ? $" + {result.LoaderName} {result.LoaderVersion}" : "") +
+                    $"\n已处理 {result.FileCount} 个客户端文件。\n游戏目录：{result.GameDirectory}\n" +
+                    $"请在启动器选择版本 {result.VersionId}，运行目录使用上面的游戏目录。",
+                    "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AppendLogMessage("整合包安装失败：" + ex.Message);
+                MessageBox.Show("整合包安装失败：" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                SetInstallationState(false);
+                timer1.Stop();
+                堆肥桶.Image = Properties.Resources.堆肥桶_full;
+                子进度.Visible = false;
+                安装进度.Style = ProgressBarStyle.Blocks;
+                if (!installSucceeded)
+                    安装进度.Value = 0;
+            }
         }
     }
 }
-

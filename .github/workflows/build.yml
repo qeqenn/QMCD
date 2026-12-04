@@ -30,13 +30,18 @@ jobs:
     - name: 1. 拉取代码
       uses: actions/checkout@v4
 
-    - name: 2. 安装 .NET 8 环境
+    - name: 2. 安装 .NET SDK 和运行环境
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 8.0.x
+        dotnet-version: |
+          8.0.x
+          10.0.x
 
     - name: 3. 还原依赖
       run: dotnet restore
+
+    - name: 运行整合包回归测试
+      run: dotnet run --project tests/QuickMinecraftDownloader.Tests/QuickMinecraftDownloader.Tests.csproj -c Release
 
     - name: 4. 编译并发布
       shell: pwsh

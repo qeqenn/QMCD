@@ -1,4 +1,4 @@
-﻿namespace QuickMinecraftDownloader
+namespace QuickMinecraftDownloader
 {
     partial class Form1
     {
@@ -65,6 +65,8 @@
             加载器版本 = new ComboBox();
             堆肥桶 = new PictureBox();
             timer1 = new System.Windows.Forms.Timer(components);
+            子进度 = new ProgressBar();
+            日志 = new RichTextBox();
             menuStrip1.SuspendLayout();
             GameVerPanel.SuspendLayout();
             ModLoaderPanel.SuspendLayout();
@@ -139,10 +141,10 @@
             // 
             // 整合包ToolStripMenuItem
             // 
-            整合包ToolStripMenuItem.Enabled = false;
             整合包ToolStripMenuItem.Name = "整合包ToolStripMenuItem";
             整合包ToolStripMenuItem.Size = new Size(137, 22);
             整合包ToolStripMenuItem.Text = "整合包";
+            整合包ToolStripMenuItem.Click += 整合包ToolStripMenuItem_Click;
             // 
             // label1
             // 
@@ -398,11 +400,29 @@
             timer1.Interval = 600;
             timer1.Tick += timer1_Tick;
             // 
+            // 子进度
+            // 
+            子进度.Location = new Point(168, 294);
+            子进度.Name = "子进度";
+            子进度.Size = new Size(456, 23);
+            子进度.TabIndex = 17;
+            // 
+            // 日志
+            // 
+            日志.Location = new Point(168, 167);
+            日志.Name = "日志";
+            日志.ReadOnly = true;
+            日志.Size = new Size(456, 121);
+            日志.TabIndex = 18;
+            日志.Text = "";
+            // 
             // Form1
             // 
             AutoScaleDimensions = new SizeF(7F, 17F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(800, 450);
+            Controls.Add(日志);
+            Controls.Add(子进度);
             Controls.Add(堆肥桶);
             Controls.Add(加载器版本);
             Controls.Add(安装进度);
@@ -471,5 +491,7 @@
         private ToolStripMenuItem 整合包ToolStripMenuItem;
         private PictureBox 堆肥桶;
         private System.Windows.Forms.Timer timer1;
+        private ProgressBar 子进度;
+        private RichTextBox 日志;
     }
 }
