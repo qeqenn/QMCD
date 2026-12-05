@@ -18,14 +18,19 @@ internal static class ModpackInstance
 
     internal static string GetId(ModrinthIndex index)
     {
+        return GetId(index.Name, index.VersionId, index.Dependencies);
+    }
+
+    internal static string GetId(string name, string versionId, IReadOnlyDictionary<string, string> dependencies)
+    {
         string identity = JsonSerializer.Serialize(new
         {
-            index.Name, index.VersionId,
-            Dependencies = index.Dependencies.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            Name = name, VersionId = versionId,
+            Dependencies = dependencies.OrderBy(pair => pair.Key, StringComparer.Ordinal)
         });
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..12].ToLowerInvariant();
-        string name = new(index.Name.Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '_').Take(40).ToArray());
-        return $"qmcd-{name}-{hash}";
+        string safeName = new(name.Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '_').Take(40).ToArray());
+        return $"qmcd-{safeName}-{hash}";
     }
 
     internal static string GetLauncherProfilesPath(string mcDir)
@@ -55,8 +60,14 @@ internal static class ModpackInstance
         }
     }
 
-    internal static async Task PublishAsync(
+    internal static Task PublishAsync(
         string mcDir, string instanceId, ModrinthIndex index, string sourceVersionId,
+        string minecraftVersion, string loaderName, string loaderVersion, IEnumerable<string> installedPaths)
+        => PublishAsync(mcDir, instanceId, index.Name, index.VersionId, sourceVersionId,
+            minecraftVersion, loaderName, loaderVersion, installedPaths);
+
+    internal static async Task PublishAsync(
+        string mcDir, string instanceId, string name, string packVersion, string sourceVersionId,
         string minecraftVersion, string loaderName, string loaderVersion, IEnumerable<string> installedPaths)
     {
         string instanceDir = Path.Combine(mcDir, "versions", instanceId);
@@ -71,8 +82,8 @@ internal static class ModpackInstance
 
         var metadata = new JsonObject
         {
-            ["name"] = index.Name,
-            ["versionId"] = index.VersionId,
+            ["name"] = name,
+            ["versionId"] = packVersion,
             ["minecraft"] = minecraftVersion,
             ["loader"] = loaderName,
             ["loaderVersion"] = loaderVersion,
@@ -96,7 +107,7 @@ internal static class ModpackInstance
             profile = new JsonObject { ["created"] = DateTime.UtcNow.ToString("O") };
             profiles[instanceId] = profile;
         }
-        profile["name"] = $"{index.Name} {index.VersionId}";
+        profile["name"] = $"{name} {packVersion}";
         profile["type"] = "custom";
         profile["lastVersionId"] = instanceId;
         profile["gameDir"] = instanceDir;

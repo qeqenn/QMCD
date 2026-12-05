@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -47,7 +47,7 @@ public class JsonRepository<T>
 
     private void Save()
     {
-        string dir = Path.GetDirectoryName(_filePath);
+        string? dir = Path.GetDirectoryName(_filePath);
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
@@ -88,7 +88,7 @@ public class JsonRepository<T>
     // ========== 查询 ==========
 
     /// <summary>按主键查一条，找不到返回 default</summary>
-    public T GetById(string id)
+    public T? GetById(string id)
     {
         return _items.FirstOrDefault(x => _keySelector(x) == id);
     }

@@ -10,19 +10,36 @@ using QuickMinecraftDownloader.Services;
 
 namespace QuickMinecraftDownloader.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly List<(string Name, Func<Task> Test)> Tests = new()
     {
         ("mrpack installs downloads, environments, overrides and profile preservation", InstallPackAsync),
+        ("CurseForge ZIP installs manifest files, API auth, loader and overrides", CurseForgeZipInstallAsync),
+        ("CurseForge ZIP downloads missing URLs from official CDNs", CurseForgeMissingDownloadUrlAsync),
+        ("CurseForge ZIP retries official CDNs after download and verification failures", CurseForgeCdnFallbackAsync),
+        ("CurseForge ZIP rejects incomplete or unsafe file metadata", RejectCurseForgeFileMetadataAsync),
+        ("CurseForge ZIP reports API and CDN authorization failures", CurseForgeDownloadErrorsAsync),
+        ("CurseForge ZIP tolerates missing, null and blank display metadata", CurseForgeZipMetadataFallbackAsync),
+        ("CurseForge ZIP local versions are stable and separate different contents", CurseForgeZipLocalIdentityAsync),
+        ("CurseForge ZIP rejects missing API key and unsafe archives", RejectCurseForgeZipAsync),
         ("mrpack fallback URL and duplicate install reuse", FallbackAndReuseAsync),
         ("download SHA1/SHA512, bad hash and size keep old target", DownloadVerificationAsync),
+        ("range downloads merge correct bytes, bound concurrency and preserve headers", RangeDownloadAsync),
+        ("range downloads fall back for unsupported, malformed and truncated responses", RangeFallbackAsync),
+        ("cancelled range downloads preserve target and clean temporary files", CancelRangeDownloadAsync),
+        ("both pack formats honor parallel file limits and aggregate progress", ParallelPackDownloadsAsync),
+        ("pack failures stop active downloads before staging cleanup", ParallelPackFailureAsync),
+        ("pack cancellation stops active streams without publishing", CancelParallelPackAsync),
+        ("parallel CurseForge metadata rejects conflicting target paths", ParallelCurseForgeConflictAsync),
+        ("download settings persist, normalize and tolerate corrupt JSON", DownloadSettingsPersistenceAsync),
         ("invalid manifest, loaders, paths and conflicts reject before callback", RejectInvalidPacksAsync),
         ("missing or mismatched installed loader cannot publish profile", RejectBadInstallerAsync),
         ("lightweight loader endpoint metadata and Forge artifact normalization", LightweightLoaderAsync),
         ("missing files, zero-byte files and overrides-only packs", MissingFilesAndEmptyPacksAsync),
         ("Fabric Forge NeoForge Quilt exact loader coordinates", LoaderCoordinateMatrixAsync),
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
+        ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
         ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync)
     };
 
@@ -198,6 +215,359 @@ internal static class Program
         Assert.Equal("1.20.1", version["inheritsFrom"]!.GetValue<string>());
         Assert.Equal("net.fabricmc.loader.impl.launch.knot.KnotClient", version["mainClass"]!.GetValue<string>());
         Assert.True(version["libraries"]!.AsArray().Any(x => x!["name"]!.GetValue<string>() == "net.fabricmc:fabric-loader:0.16.10"), "loader library 不精确");
+    }
+
+    private static async Task CurseForgeZipInstallAsync()
+    {
+        using var work = TestWork.Create();
+        string mcDir = work.Path("curseforge-mc");
+        string packPath = work.Path("curseforge-pack.zip");
+        byte[] modBytes = Encoding.UTF8.GetBytes("curseforge-mod-bytes");
+        await CreateCurseForgePackAsync(packPath, "CurseForge Example", "2.0", "1.20.1", "fabric-0.16.10",
+            new[] { (123L, 456L, true), (123L, 457L, false) },
+            new Dictionary<string, byte[]> { ["config/example.txt"] = Encoding.UTF8.GetBytes("from-overrides") });
+
+        var handler = new FakeHttpMessageHandler();
+        string apiFileUrl = "https://api.curseforge.com/v1/mods/123/files/456";
+        handler.AddSequence(apiFileUrl, () => JsonResponse(new JsonObject
+        {
+            ["data"] = new JsonObject
+            {
+                ["fileName"] = "example-mod.jar",
+                ["fileLength"] = modBytes.Length,
+                ["downloadUrl"] = "https://edge.forgecdn.net/files/1234/56/example-mod.jar",
+                ["hashes"] = new JsonArray(new JsonObject
+                {
+                    ["algo"] = 1,
+                    ["value"] = Convert.ToHexString(SHA1.HashData(modBytes)).ToLowerInvariant()
+                })
+            }
+        }.ToJsonString()));
+        handler.Add("https://edge.forgecdn.net/files/1234/56/example-mod.jar", modBytes);
+        using var http = new HttpClient(handler);
+        int callbackCount = 0;
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(packPath, mcDir,
+            (_, _) => { }, (mc, loader, version, _) =>
+            {
+                callbackCount++;
+                Assert.Equal("1.20.1", mc);
+                Assert.Equal("Fabric", loader);
+                Assert.Equal("0.16.10", version);
+                WriteInstalled(mcDir, mc, loader, version);
+                return Task.CompletedTask;
+            }, httpClient: http, curseForgeApiKey: "test-api-key");
+
+        Assert.Equal(1, callbackCount);
+        Assert.Equal("CurseForge Example", result.Name);
+        Assert.Equal("2.0", result.Version);
+        Assert.Equal("Fabric", result.LoaderName);
+        Assert.Equal(1, result.FileCount);
+        Assert.Equal("curseforge-mod-bytes", await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "mods", "example-mod.jar")));
+        Assert.Equal("from-overrides", await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "config", "example.txt")));
+        Assert.False(handler.Requests.Any(u => u.AbsoluteUri.EndsWith("/457", StringComparison.Ordinal)), "optional file must not download by default");
+        Assert.True(handler.AuthenticatedRequests.All(item => item.ApiKey == "test-api-key"),
+            "CurseForge API and CDN calls must carry the API key");
+        Assert.Equal(2, handler.AuthenticatedRequests.Count, "API 元数据和官方 CDN 下载都应携带密钥");
+    }
+
+    private static async Task CurseForgeMissingDownloadUrlAsync()
+    {
+        var cases = new[]
+        {
+            (FileId: 7755708L, Parts: "7755/708", Url: (string?)null, OmitUrl: false),
+            (FileId: 7755008L, Parts: "7755/8", Url: "", OmitUrl: false),
+            (FileId: 10000001L, Parts: "10000/1", Url: " \t ", OmitUrl: false),
+            (FileId: 7755000L, Parts: "7755/0", Url: (string?)null, OmitUrl: true)
+        };
+        foreach (var item in cases)
+        {
+            using var work = TestWork.Create();
+            byte[] bytes = Encoding.UTF8.GetBytes("curseforge-fallback-content");
+            string name = item.FileId == 7755708 ? "toms_storage_star_optimized-1.0.1.jar" : "模组 + test#1.jar";
+            JsonObject metadata = CurseForgeFileMetadata(name, bytes, item.Url);
+            if (item.OmitUrl) metadata.Remove("downloadUrl");
+            var handler = new FakeHttpMessageHandler();
+            handler.AddSequence($"https://api.curseforge.com/v1/mods/1472108/files/{item.FileId}",
+                () => JsonResponse(new JsonObject { ["data"] = metadata.DeepClone() }.ToJsonString()));
+            string downloadUrl = $"https://edge.forgecdn.net/files/{item.Parts}/{Uri.EscapeDataString(name)}";
+            handler.Add(downloadUrl, bytes);
+            using var http = new HttpClient(handler);
+            var messages = new List<string>();
+            ModpackInstallResult result = await InstallCurseForgeFileAsync(work, http, item.FileId, messages);
+            Assert.Equal(1, result.FileCount);
+            Assert.Equal(Encoding.UTF8.GetString(bytes), await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "mods", name)));
+            Assert.True(handler.Requests.Any(uri => uri.AbsoluteUri == downloadUrl), "空下载地址应根据 fileID 和文件名生成官方 CDN URL");
+            Assert.Equal(2, handler.Requests.Count);
+            Assert.True(handler.AuthenticatedRequests.All(request => request.ApiKey == "test-api-key"), "API 和官方 CDN 都必须携带密钥");
+            Assert.True(messages.Any(message => message.Contains("官方 CDN")), "回退应显示在安装日志中");
+        }
+    }
+
+    private static async Task CurseForgeCdnFallbackAsync()
+    {
+        foreach (string failure in new[] { "404", "403", "timeout", "hash", "size", "explicit" })
+        {
+            using var work = TestWork.Create();
+            byte[] bytes = Encoding.UTF8.GetBytes("valid-cdn-file");
+            var handler = new FakeHttpMessageHandler();
+            JsonObject metadata = CurseForgeFileMetadata("fallback.jar", bytes,
+                failure == "explicit" ? "https://edge.forgecdn.net/files/7755/708/fallback.jar" : null);
+            handler.AddSequence("https://api.curseforge.com/v1/mods/1472108/files/7755708",
+                () => JsonResponse(new JsonObject { ["data"] = metadata.DeepClone() }.ToJsonString()));
+            handler.AddSequence("https://edge.forgecdn.net/files/7755/708/fallback.jar", () => failure switch
+            {
+                "404" or "explicit" => new HttpResponseMessage(HttpStatusCode.NotFound),
+                "403" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+                "timeout" => throw new TaskCanceledException("simulated timeout"),
+                "hash" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("wrong-cdn-file")) },
+                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 1 }) }
+            });
+            handler.Add("https://mediafiles.forgecdn.net/files/7755/708/fallback.jar", bytes);
+            using var http = new HttpClient(handler);
+            ModpackInstallResult result = await InstallCurseForgeFileAsync(work, http);
+            Assert.Equal("valid-cdn-file", await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "mods", "fallback.jar")), failure);
+            Assert.Equal(3, handler.Requests.Count, "失败后应使用下一个官方 CDN");
+            Assert.True(handler.AuthenticatedRequests.All(request => request.ApiKey == "test-api-key"));
+        }
+    }
+
+    private static async Task RejectCurseForgeFileMetadataAsync()
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("expected-bytes");
+        var mutations = new Action<JsonObject>[]
+        {
+            data => data.Remove("fileName"),
+            data => data["fileName"] = "../escape.jar",
+            data => data.Remove("fileLength"),
+            data => data["fileLength"] = -1,
+            data => data["hashes"] = new JsonArray(),
+            data => data["downloadUrl"] = "https://example.test/file.jar",
+            data => data["downloadUrl"] = "http://edge.forgecdn.net/files/file.jar",
+            data => data["downloadUrl"] = "https://edge.forgecdn.net.example.test/file.jar",
+            data => data["downloadUrl"] = "https://user@edge.forgecdn.net/file.jar",
+            data => data["downloadUrl"] = "https://edge.forgecdn.net:444/file.jar"
+        };
+        foreach (var mutate in mutations)
+        {
+            using var work = TestWork.Create();
+            JsonObject metadata = CurseForgeFileMetadata("test.jar", bytes, null);
+            mutate(metadata);
+            var handler = new FakeHttpMessageHandler();
+            handler.SetFallback(_ => JsonResponse(new JsonObject { ["data"] = metadata.DeepClone() }.ToJsonString()));
+            using var http = new HttpClient(handler);
+            await Assert.ThrowsAsync<InvalidDataException>(() => InstallCurseForgeFileAsync(work, http), "信息不全或不安全的文件不得下载");
+            Assert.Equal(1, handler.Requests.Count, "元数据无效时不得发送任何 CDN 请求");
+            Assert.False(File.Exists(work.Path("mc", "launcher_profiles.json")), "失败时不得发布整合包实例");
+        }
+    }
+
+    private static async Task CurseForgeDownloadErrorsAsync()
+    {
+        foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
+        {
+            using var work = TestWork.Create();
+            var handler = new FakeHttpMessageHandler();
+            handler.SetFallback(_ => new HttpResponseMessage(status));
+            using var http = new HttpClient(handler);
+            Exception? failure = null;
+            try { await InstallCurseForgeFileAsync(work, http); }
+            catch (Exception ex) { failure = ex; }
+            Assert.True(failure is not null && failure.Message.Contains("1472108/7755708"), "API 错误应包含对应文件 ID");
+            Assert.True(failure!.Message.Contains(status == HttpStatusCode.NotFound ? "404" : "密钥"), "API 错误应明确状态或密钥问题");
+            Assert.Equal(1, handler.Requests.Count, "API 错误不得退回猜测下载");
+        }
+        foreach (string failureKind in new[] { "404", "403", "401", "hash" })
+        {
+            using var work = TestWork.Create();
+            var handler = new FakeHttpMessageHandler();
+            JsonObject metadata = CurseForgeFileMetadata("unavailable.jar", Encoding.UTF8.GetBytes("expected"), null);
+            handler.AddSequence("https://api.curseforge.com/v1/mods/1472108/files/7755708",
+                () => JsonResponse(new JsonObject { ["data"] = metadata.DeepClone() }.ToJsonString()));
+            handler.SetFallback(request => failureKind == "hash"
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("bad-hash")) }
+                : new HttpResponseMessage(request.RequestUri!.Host == "edge.forgecdn.net" ? failureKind switch
+                {
+                    "401" => HttpStatusCode.Unauthorized,
+                    "403" => HttpStatusCode.Forbidden,
+                    _ => HttpStatusCode.NotFound
+                } : HttpStatusCode.NotFound));
+            using var http = new HttpClient(handler);
+            Exception? failure = null;
+            try { await InstallCurseForgeFileAsync(work, http); }
+            catch (Exception ex) { failure = ex; }
+            Assert.True(failure is not null && failure.Message.Contains("1472108/7755708"));
+            Assert.True(failure!.Message.Contains(failureKind is "401" or "403" ? failureKind : "下载"), "CDN 拒绝访问不得被后续 404 掩盖");
+            Assert.Equal(4, handler.Requests.Count, "所有候选失败时应完整尝试官方 CDN");
+            Assert.False(File.Exists(work.Path("mc", "launcher_profiles.json")), "未通过校验不得发布实例");
+            Assert.False(Directory.EnumerateFiles(work.Path("mc"), "*.download", SearchOption.AllDirectories).Any());
+        }
+    }
+
+    private static JsonObject CurseForgeFileMetadata(string name, byte[] bytes, string? downloadUrl) => new()
+    {
+        ["fileName"] = name,
+        ["fileLength"] = bytes.Length,
+        ["downloadUrl"] = downloadUrl,
+        ["hashes"] = new JsonArray(new JsonObject
+        {
+            ["algo"] = 1,
+            ["value"] = Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant()
+        })
+    };
+
+    private static async Task<ModpackInstallResult> InstallCurseForgeFileAsync(TestWork work, HttpClient http,
+        long fileId = 7755708, List<string>? messages = null)
+    {
+        string zip = work.Path("download.zip");
+        string mcDir = work.Path("mc");
+        await CreateCurseForgePackAsync(zip, "Download Test", "1", "1.20.1", "",
+            new[] { (1472108L, fileId, true) });
+        return await ModpackInstaller.InstallAsync(zip, mcDir, (_, message) => messages?.Add(message),
+            (mc, loader, version, _) =>
+            {
+                WriteInstalled(mcDir, mc, loader, version);
+                return Task.CompletedTask;
+            }, httpClient: http, curseForgeApiKey: "test-api-key");
+    }
+
+    private static async Task CurseForgeZipMetadataFallbackAsync()
+    {
+        using var work = TestWork.Create();
+        var cases = new[]
+        {
+            new JsonObject(),
+            new JsonObject { ["name"] = null, ["version"] = null },
+            new JsonObject { ["name"] = "", ["version"] = "" },
+            new JsonObject { ["name"] = " \t ", ["version"] = " \r\n " },
+            new JsonObject { ["name"] = "  Example Pack  " },
+            new JsonObject { ["version"] = "  2.0  " },
+            new JsonObject { ["name"] = "  Example Pack  ", ["version"] = "  2.0  " }
+        };
+        var handler = new FakeHttpMessageHandler();
+        using var http = new HttpClient(handler);
+        int callbacks = 0;
+        for (int i = 0; i < cases.Length; i++)
+        {
+            string zip = work.Path($"本地整合包-{i}.ZIP");
+            var manifest = new JsonObject
+            {
+                ["manifestType"] = "minecraftModpack",
+                ["manifestVersion"] = 1,
+                ["minecraft"] = new JsonObject
+                {
+                    ["version"] = "1.20.1",
+                    ["modLoaders"] = new JsonArray(new JsonObject { ["id"] = "fabric-0.16.10", ["primary"] = true })
+                },
+                ["files"] = new JsonArray()
+            };
+            foreach (var (key, value) in cases[i]) manifest[key] = value?.DeepClone();
+            await CreateRawPackAsync(zip, "manifest.json", Encoding.UTF8.GetBytes(manifest.ToJsonString()));
+            string mcDir = work.Path($"mc-{i}");
+            var messages = new List<string>();
+            ModpackInstallResult result = await ModpackInstaller.InstallAsync(zip, mcDir,
+                (_, message) => messages.Add(message), (mc, loader, version, _) =>
+                {
+                    callbacks++;
+                    Assert.Equal("1.20.1", mc);
+                    Assert.Equal("Fabric", loader);
+                    Assert.Equal("0.16.10", version);
+                    WriteInstalled(mcDir, mc, loader, version);
+                    return Task.CompletedTask;
+                }, httpClient: http, curseForgeApiKey: "test-api-key");
+
+            string expectedName = i is 4 or 6 ? "Example Pack" : $"本地整合包-{i}";
+            Assert.Equal(expectedName, result.Name);
+            if (i is 5 or 6)
+                Assert.Equal("2.0", result.Version, "显式整合包版本必须保留");
+            else
+                Assert.True(result.Version.StartsWith("local-", StringComparison.Ordinal) && result.Version.Length > 6,
+                    "缺失版本必须生成本地内容标识");
+            Assert.Equal(0, result.FileCount);
+            Assert.True(messages.Any(m => m.Contains("清单未指定")) == (i != 6), "回退信息应写入安装日志");
+            JsonObject metadata = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "qmcd.modpack.json")))!.AsObject();
+            Assert.Equal(result.Name, metadata["name"]!.GetValue<string>());
+            Assert.Equal(result.Version, metadata["versionId"]!.GetValue<string>());
+            JsonObject launcher = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(mcDir, "launcher_profiles.json")))!.AsObject();
+            JsonNode profile = launcher["profiles"]![result.VersionId]!;
+            Assert.Equal($"{result.Name} {result.Version}", profile["name"]!.GetValue<string>());
+            Assert.Equal(result.VersionId, profile["lastVersionId"]!.GetValue<string>());
+            Assert.Equal(result.GameDirectory, profile["gameDir"]!.GetValue<string>());
+        }
+        Assert.Equal(cases.Length, callbacks);
+        Assert.Equal(0, handler.Requests.Count, "空文件清单无需请求 CurseForge API");
+    }
+
+    private static async Task CurseForgeZipLocalIdentityAsync()
+    {
+        using var work = TestWork.Create();
+        string firstZip = work.Path("first.zip");
+        string secondZip = work.Path("second.zip");
+        var overrides = new Dictionary<string, byte[]> { ["config/local.txt"] = Encoding.UTF8.GetBytes("first") };
+        await CreateCurseForgePackAsync(firstZip, "Local Pack", "", "1.20.1", "",
+            Array.Empty<(long, long, bool)>(), overrides);
+        overrides["config/local.txt"] = Encoding.UTF8.GetBytes("second");
+        await CreateCurseForgePackAsync(secondZip, "Local Pack", "", "1.20.1", "",
+            Array.Empty<(long, long, bool)>(), overrides);
+        string mcDir = work.Path("mc");
+        using var http = new HttpClient(new FakeHttpMessageHandler());
+        Task<ModpackInstallResult> InstallLocalAsync(string zip) => ModpackInstaller.InstallAsync(zip, mcDir,
+            (_, _) => { }, (mc, loader, version, _) =>
+            {
+                WriteInstalled(mcDir, mc, loader, version);
+                return Task.CompletedTask;
+            }, httpClient: http, curseForgeApiKey: "test-api-key");
+
+        ModpackInstallResult first = await InstallLocalAsync(firstZip);
+        ModpackInstallResult repeat = await InstallLocalAsync(firstZip);
+        ModpackInstallResult second = await InstallLocalAsync(secondZip);
+        Assert.Equal(first.Version, repeat.Version, "重复导入同一 ZIP 应生成相同本地版本");
+        Assert.Equal(first.VersionId, repeat.VersionId, "重复导入同一 ZIP 应复用实例");
+        Assert.False(first.Version == second.Version, "即使清单相同，覆盖文件不同也应生成不同本地版本");
+        Assert.False(first.VersionId == second.VersionId, "不同的无版本包不得覆盖同一实例");
+        Assert.Equal("first", await File.ReadAllTextAsync(Path.Combine(first.GameDirectory, "config", "local.txt")));
+        Assert.Equal("second", await File.ReadAllTextAsync(Path.Combine(second.GameDirectory, "config", "local.txt")));
+    }
+
+    private static async Task RejectCurseForgeZipAsync()
+    {
+        using var work = TestWork.Create();
+        string zip = work.Path("curseforge-invalid.zip");
+        await CreateCurseForgePackAsync(zip, "Invalid", "1", "1.20.1", "", Array.Empty<(long, long, bool)>(),
+            new Dictionary<string, byte[]> { ["../escape.txt"] = Encoding.UTF8.GetBytes("must-not-escape") });
+        string mcDir = work.Path("invalid-mc");
+        var handler = new FakeHttpMessageHandler();
+        using var http = new HttpClient(handler);
+        int callbacks = 0;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ModpackInstaller.InstallAsync(zip, mcDir,
+            (_, _) => { }, (_, _, _, _) => { callbacks++; return Task.CompletedTask; },
+            httpClient: http, curseForgeApiKey: ""), "missing key must be rejected");
+        Assert.Equal(0, callbacks);
+        Assert.Equal(0, handler.Requests.Count);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => ModpackInstaller.InstallAsync(zip, mcDir,
+            (_, _) => { }, (_, _, _, _) => { callbacks++; return Task.CompletedTask; },
+            httpClient: http, curseForgeApiKey: "test-api-key"), "traversal override must be rejected");
+        Assert.Equal(0, callbacks, "unsafe archive must be rejected before installing Minecraft");
+        Assert.False(File.Exists(work.Path("escape.txt")), "override traversal must not write outside the instance");
+
+        var invalidManifests = new[]
+        {
+            """{"manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":"1.20.1"}}""",
+            """{"manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":" "},"files":[]}""",
+            """{"manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":"1.20.1","modLoaders":[{"id":"unsupported-1","primary":true}]},"files":[]}""",
+            """{"manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":"1.20.1"},"files":[{"projectID":0,"fileID":456}]}"""
+        };
+        for (int i = 0; i < invalidManifests.Length; i++)
+        {
+            string invalidZip = work.Path($"invalid-metadata-{i}.zip");
+            await CreateRawPackAsync(invalidZip, "manifest.json", Encoding.UTF8.GetBytes(invalidManifests[i]));
+            await Assert.ThrowsAsync<Exception>(() => ModpackInstaller.InstallAsync(invalidZip, mcDir,
+                (_, _) => { }, (_, _, _, _) => { callbacks++; return Task.CompletedTask; },
+                httpClient: http, curseForgeApiKey: "test-api-key"), "展示信息回退不能放过无效安装数据");
+        }
+        Assert.Equal(0, callbacks, "无效清单不得触发游戏或加载器安装");
+        Assert.Equal(0, handler.Requests.Count, "无效清单不得访问 API");
     }
 
     private static async Task FallbackAndReuseAsync()
@@ -521,6 +891,46 @@ internal static class Program
         }.ToJsonString();
     }
 
+    private static async Task CreateCurseForgePackAsync(string path, string name, string version, string minecraft,
+        string loaderId, IEnumerable<(long ProjectId, long FileId, bool Required)> files,
+        Dictionary<string, byte[]>? overrides = null)
+    {
+        var manifestFiles = files.Select(file => new
+        {
+            projectID = file.ProjectId,
+            fileID = file.FileId,
+            required = file.Required
+        }).ToArray();
+        object[] modLoaders = string.IsNullOrWhiteSpace(loaderId)
+            ? Array.Empty<object>()
+            : new object[] { new { id = loaderId, primary = true } };
+        var manifest = new
+        {
+            manifestType = "minecraftModpack",
+            manifestVersion = 1,
+            name,
+            version,
+            author = "test",
+            files = manifestFiles,
+            minecraft = new { version = minecraft, modLoaders },
+            overrides = "overrides"
+        };
+        using var stream = File.Create(path);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
+        var manifestEntry = archive.CreateEntry("manifest.json");
+        await using (var writer = new StreamWriter(manifestEntry.Open(), Encoding.UTF8))
+            await writer.WriteAsync(JsonSerializer.Serialize(manifest));
+        if (overrides is not null)
+        {
+            foreach (var (relative, content) in overrides)
+            {
+                var entry = archive.CreateEntry("overrides/" + relative.Replace('\\', '/'));
+                await using var output = entry.Open();
+                await output.WriteAsync(content);
+            }
+        }
+    }
+
     private static async Task CreatePackAsync(string path, string name, string versionId, string minecraft,
         string loaderKey, string loaderVersion, IEnumerable<PackFile> files,
         Dictionary<string, byte[]>? overrides = null, Dictionary<string, string>? dependenciesOverride = null)
@@ -602,6 +1012,7 @@ internal static class Program
         private readonly Dictionary<string, Queue<Func<HttpRequestMessage, HttpResponseMessage>>> _routes = new(StringComparer.OrdinalIgnoreCase);
         private Func<HttpRequestMessage, HttpResponseMessage>? _fallback;
         public ConcurrentBag<Uri> Requests { get; } = new();
+        public ConcurrentBag<(Uri Uri, string? ApiKey)> AuthenticatedRequests { get; } = new();
 
         public void Add(string url, byte[] bytes) => AddSequence(url, () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
         public void AddSequence(string url, params Func<HttpResponseMessage>[] responses)
@@ -612,6 +1023,8 @@ internal static class Program
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request.RequestUri!);
+            string? apiKey = request.Headers.TryGetValues("x-api-key", out var values) ? values.FirstOrDefault() : null;
+            AuthenticatedRequests.Add((request.RequestUri!, apiKey));
             if (_routes.TryGetValue(request.RequestUri!.AbsoluteUri, out var route) && route.Count > 0)
                 return Task.FromResult(route.Count == 1 ? route.Peek()(request) : route.Dequeue()(request));
             if (_fallback is not null) return Task.FromResult(_fallback(request));

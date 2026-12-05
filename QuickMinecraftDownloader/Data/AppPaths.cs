@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 
 namespace QuickMinecraftDownloader.Data
@@ -10,6 +10,8 @@ namespace QuickMinecraftDownloader.Data
             "QuickMinecraftDownloader");
 
         public static string MemoriesFile => Path.Combine(RootDir, "memories.json");
+
+        public static string CurseForgeApiKeyFile => Path.Combine(RootDir, "curseforge-api-key.dat");
 
         public static void EnsureRoot()
         {

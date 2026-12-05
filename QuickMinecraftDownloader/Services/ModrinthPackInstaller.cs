@@ -17,8 +17,12 @@ public static class ModrinthPackInstaller
         Action<int, string> reportProgress,
         Func<string, string, string, Action<int, string>, Task> installGameAndLoader,
         Action<DownloadProgressInfo>? reportFileProgress = null,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        DownloadSettings? downloadSettings = null,
+        CancellationToken cancellationToken = default)
     {
+        var settings = (downloadSettings ?? new DownloadSettings()).Normalize();
+        cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(mrpackPath))
             throw new FileNotFoundException("找不到整合包文件", mrpackPath);
         if (string.IsNullOrWhiteSpace(mcDir))
@@ -68,63 +72,64 @@ public static class ModrinthPackInstaller
             string sourceVersionId = await InstalledVersionService.FindAsync(mcDir, mcVersion, loaderName, loaderVersion);
 
             reportProgress(40, "正在下载并校验整合包模组与资源...");
-            int completed = 0;
-            foreach (var file in files)
+            var progress = new PackDownloadProgress(files.Select(f => (long?)f.Entry.FileSize), 95,
+                reportProgress, reportFileProgress);
+            await PackDownloadProgress.RunAsync(Enumerable.Range(0, files.Count), settings.ConcurrentFiles,
+                cancellationToken, async (fileIndex, token) =>
             {
-                string existingPath = ModpackInstance.ResolvePath(instanceDir, file.RelativePath);
-                string stagePath = ModpackInstance.ResolvePath(stagingDir, file.RelativePath);
-                // 只有大小、哈希都匹配的已安装文件才能复用。
-                if (await MatchesAsync(existingPath, file))
+                var file = files[fileIndex];
+                progress.Start(fileIndex);
+                try
                 {
-                    completed++;
-                    reportFileProgress?.Invoke(new DownloadProgressInfo(file.RelativePath, file.Entry.FileSize,
-                        file.Entry.FileSize, 0, completed, files.Count, IsComplete: true));
-                    reportProgress(FilePercent(completed, files.Count), $"({completed}/{files.Count}) 已校验，跳过：{file.RelativePath}");
-                    continue;
-                }
+                    string existingPath = ModpackInstance.ResolvePath(instanceDir, file.RelativePath);
+                    string stagePath = ModpackInstance.ResolvePath(stagingDir, file.RelativePath);
+                    // 只有大小、哈希都匹配的已安装文件才能复用。
+                    if (await MatchesAsync(existingPath, file, token))
+                    {
+                        progress.Complete(fileIndex, $"已校验，跳过：{file.RelativePath}");
+                        return;
+                    }
 
-                Exception? lastError = null;
-                bool success = false;
-                foreach (string url in file.Entry.Downloads)
+                    Exception? lastError = null;
+                    bool success = false;
+                    foreach (string url in file.Entry.Downloads)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        progress.Reset(fileIndex);
+                        try
+                        {
+                            success = await ModInstaller.DownloadAndVerifyAsync(url, stagePath, file.ExpectedHash,
+                                (bytes, _) => progress.Update(fileIndex, bytes),
+                                expectedSize: file.Entry.FileSize, httpClient: httpClient,
+                                cancellationToken: token, downloadSettings: settings);
+                            token.ThrowIfCancellationRequested();
+                            if (success && await MatchesAsync(stagePath, file, token)) break;
+                            success = false;
+                            lastError = new InvalidDataException($"文件大小或哈希校验失败：{file.RelativePath}");
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+                        {
+                            success = false;
+                            lastError = ex;
+                        }
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if (!success)
+                        throw new IOException($"文件下载失败或校验未通过：{file.RelativePath}。{lastError?.Message}", lastError);
+
+                    progress.Complete(fileIndex, $"下载并校验完成：{file.RelativePath}");
+                }
+                finally
                 {
-                    try
-                    {
-                        var timer = Stopwatch.StartNew();
-                        long lastBytes = 0;
-                        long lastTime = 0;
-                        reportFileProgress?.Invoke(new DownloadProgressInfo(file.RelativePath, 0,
-                            file.Entry.FileSize, 0, completed, files.Count));
-                        success = await ModInstaller.DownloadAndVerifyAsync(url, stagePath, file.ExpectedHash,
-                            (bytes, _) =>
-                            {
-                                long now = timer.ElapsedMilliseconds;
-                                if (now - lastTime < 250 && bytes < file.Entry.FileSize) return;
-                                double fraction = file.Entry.FileSize > 0 ? Math.Min(1d, (double)bytes / file.Entry.FileSize) : 0;
-                                reportProgress(40 + (int)((completed + fraction) / Math.Max(1, files.Count) * 55),
-                                    $"({completed + 1}/{files.Count}) 正在下载：{file.RelativePath}");
-                                reportFileProgress?.Invoke(new DownloadProgressInfo(file.RelativePath, bytes,
-                                    file.Entry.FileSize, now > lastTime ? (bytes - lastBytes) * 1000d / (now - lastTime) : 0,
-                                    completed, files.Count));
-                                lastBytes = bytes;
-                                lastTime = now;
-                            }, expectedSize: file.Entry.FileSize, httpClient: httpClient);
-                        if (success && await MatchesAsync(stagePath, file)) break;
-                        success = false;
-                        lastError = new InvalidDataException($"文件大小或哈希校验失败：{file.RelativePath}");
-                    }
-                    catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
-                    {
-                        lastError = ex;
-                    }
+                    progress.Stop(fileIndex);
                 }
-                if (!success)
-                    throw new IOException($"文件下载失败或校验未通过：{file.RelativePath}。{lastError?.Message}", lastError);
-
-                completed++;
-                reportFileProgress?.Invoke(new DownloadProgressInfo(file.RelativePath, file.Entry.FileSize,
-                    file.Entry.FileSize, 0, completed, files.Count, IsComplete: true));
-                reportProgress(FilePercent(completed, files.Count), $"({completed}/{files.Count}) 下载并校验完成：{file.RelativePath}");
-            }
+            });
+            cancellationToken.ThrowIfCancellationRequested();
+            progress.Finish();
 
             reportProgress(96, "正在应用整合包配置、资源包与客户端覆盖文件...");
             // 公共覆盖先应用，客户端覆盖具有更高优先级；不解压 server-overrides。
@@ -325,7 +330,7 @@ public static class ModrinthPackInstaller
         }
     }
 
-    private static async Task<bool> MatchesAsync(string path, PackFile file)
+    private static async Task<bool> MatchesAsync(string path, PackFile file, CancellationToken cancellationToken)
     {
         if (!File.Exists(path) || new FileInfo(path).Length != file.Entry.FileSize) return false;
         foreach (var (hash, algorithm) in new[] { (file.Entry.Sha512, HashAlgorithmName.SHA512), (file.Entry.Sha1, HashAlgorithmName.SHA1) })
@@ -335,7 +340,7 @@ public static class ModrinthPackInstaller
             using var hasher = IncrementalHash.CreateHash(algorithm);
             var buffer = new byte[81920];
             int count;
-            while ((count = await stream.ReadAsync(buffer)) > 0) hasher.AppendData(buffer, 0, count);
+            while ((count = await stream.ReadAsync(buffer, cancellationToken)) > 0) hasher.AppendData(buffer, 0, count);
             if (!Convert.ToHexString(hasher.GetHashAndReset()).Equals(hash, StringComparison.OrdinalIgnoreCase)) return false;
         }
         return true;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -21,7 +21,7 @@ namespace QuickMinecraftDownloader.Services
             bool exactMatch = false,
             int maxDepth = 6,
             int maxResults = 200,
-            Action<string> onFound = null)
+            Action<string>? onFound = null)
         {
             var results = new List<string>();
             if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))

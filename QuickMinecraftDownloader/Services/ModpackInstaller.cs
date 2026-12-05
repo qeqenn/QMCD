@@ -19,7 +19,10 @@ namespace QuickMinecraftDownloader.Services
             Action<int, string> reportProgress,
             Func<string, string, string, Action<int, string>, Task> installGameAndLoader,
             Action<DownloadProgressInfo>? reportFileProgress = null,
-            HttpClient? httpClient = null)
+            HttpClient? httpClient = null,
+            string? curseForgeApiKey = null,
+            DownloadSettings? downloadSettings = null,
+            CancellationToken cancellationToken = default)
         {
             if (!File.Exists(modpackFilePath))
                 throw new FileNotFoundException("找不到整合包文件", modpackFilePath);
@@ -30,12 +33,13 @@ namespace QuickMinecraftDownloader.Services
             {
                 case ".mrpack":
                     return await ModrinthPackInstaller.InstallAsync(
-                        modpackFilePath, mcDir, reportProgress, installGameAndLoader, reportFileProgress, httpClient);
+                        modpackFilePath, mcDir, reportProgress, installGameAndLoader, reportFileProgress, httpClient,
+                        downloadSettings, cancellationToken);
 
-                // 未来可以在这里继续添加：
-                // case ".zip":
-                //     await CurseForgePackInstaller.InstallAsync(...);
-                //     break;
+                case ".zip":
+                    return await CurseForgePackInstaller.InstallAsync(
+                        modpackFilePath, mcDir, curseForgeApiKey ?? "", reportProgress,
+                        installGameAndLoader, reportFileProgress, httpClient, downloadSettings, cancellationToken);
 
                 default:
                     throw new NotSupportedException($"暂不支持该整合包格式：{extension}");

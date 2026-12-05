@@ -15,12 +15,14 @@ namespace QuickMinecraftDownloader
     public partial class Form1 : Form
     {
         private JsonRepository<MemoryItem> _db;
-        private List<VersionEntry> _cachedVersions;
+        private List<VersionEntry> _cachedVersions = new();
         private bool _installationInProgress;
+        private DownloadSettings _downloadSettings = DownloadSettingsStore.Load();
 
         private void SetInstallationState(bool installing)
         {
             _installationInProgress = installing;
+            下载设置ToolStripMenuItem.Enabled = !installing;
             开始安装.Enabled = 整合包ToolStripMenuItem.Enabled = !installing;
             输出文件夹.Enabled = 选择文件夹.Enabled = 扫描文件夹.Enabled = !installing;
             GameVers.Enabled = GameVerPanel.Enabled = 刷新GameVer.Enabled = !installing;
@@ -36,6 +38,12 @@ namespace QuickMinecraftDownloader
         internal Form1(InstallationRequest? installation)
         {
             InitializeComponent();
+            string dbPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "QuickMinecraftDownloader", "memories.json");
+            _db = new JsonRepository<MemoryItem>(dbPath, x => x.Id);
+            if (installation?.Downloads is { } downloads)
+                _downloadSettings = downloads.Normalize();
             if (installation is not null)
                 Shown += async (_, _) => await ResumeInstallationAsync(installation);
         }
@@ -85,18 +93,12 @@ namespace QuickMinecraftDownloader
             }
         }
 
-        private Image[] _frames;
+        private Image[] _frames = Array.Empty<Image>();
         // 当前显示第几帧
         private int _currentFrame = 0;
 
         private void Form1_Load(object sender, EventArgs e)
         {
-
-            string dbPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "QuickMinecraftDownloader", "memories.json");
-            _db = new JsonRepository<MemoryItem>(dbPath, x => x.Id);
-
             //查询上一次的文件夹
             var history = _db.Query(x => x.Name == "LastFolder")
                      .OrderByDescending(x => x.CreatedAt)
@@ -122,7 +124,7 @@ namespace QuickMinecraftDownloader
                 输出文件夹.SelectedIndex = 0;
 
             // 刷新版本列表
-            刷新GameVer_Click(null, null);
+            _ = RefreshGameVersionsAsync();
 
             ResetLoaderRadios();
 
@@ -237,6 +239,11 @@ namespace QuickMinecraftDownloader
 
         private async void 刷新GameVer_Click(object sender, EventArgs e)
         {
+            await RefreshGameVersionsAsync();
+        }
+
+        private async Task RefreshGameVersionsAsync()
+        {
             刷新GameVer.Enabled = 开始安装.Enabled = false;
             Cursor = Cursors.WaitCursor;
 
@@ -323,29 +330,25 @@ namespace QuickMinecraftDownloader
 
         private void 正式版_CheckedChanged(object sender, EventArgs e)
         {
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;
+            if (sender is not RadioButton { Checked: true }) return;
             ApplyVersionFilter();
         }
 
         private void 预览版_CheckedChanged(object sender, EventArgs e)
         {
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;
+            if (sender is not RadioButton { Checked: true }) return;
             ApplyVersionFilter();
         }
 
         private void 愚人节版_CheckedChanged(object sender, EventArgs e)
         {
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;
+            if (sender is not RadioButton { Checked: true }) return;
             ApplyVersionFilter();
         }
 
         private void 远古版_CheckedChanged(object sender, EventArgs e)
         {
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;
+            if (sender is not RadioButton { Checked: true }) return;
             ApplyVersionFilter();
         }
 
@@ -391,15 +394,14 @@ namespace QuickMinecraftDownloader
         {
             if (_installationInProgress) return;
             // ---- 校验（不变）----
-            if (GameVers.SelectedItem == null ||
-                GameVers.SelectedItem.ToString() == "未找到匹配版本")
+            if (GameVers.SelectedItem is not string versionId ||
+                string.IsNullOrWhiteSpace(versionId) || versionId == "未找到匹配版本")
             {
                 MessageBox.Show("请先选择游戏版本。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            string versionId = GameVers.SelectedItem.ToString();
 
-            string selectedFolder = 输出文件夹.Text?.Trim();
+            string? selectedFolder = 输出文件夹.Text?.Trim();
             if (string.IsNullOrEmpty(selectedFolder))
             {
                 MessageBox.Show("请先选择输出文件夹。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -414,21 +416,30 @@ namespace QuickMinecraftDownloader
             }
 
             bool useLoader = !无加载器.Checked;
-            string loaderVersion = null;
+            string loaderName = "";
+            string? loaderVersion = null;
             if (useLoader)
             {
-                if (加载器版本.SelectedItem == null ||
-                    加载器版本.SelectedItem.ToString() == "无可用版本")
+                if (加载器版本.SelectedItem is not string selectedLoaderVersion ||
+                    string.IsNullOrWhiteSpace(selectedLoaderVersion) || selectedLoaderVersion == "无可用版本")
                 {
                     MessageBox.Show("请先选择加载器版本。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
-                loaderVersion = 加载器版本.SelectedItem.ToString();
+
+                loaderName = GetSelectedLoaderName() ?? "";
+                if (loaderName.Length == 0)
+                {
+                    MessageBox.Show("请先选择加载器。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                loaderVersion = selectedLoaderVersion;
             }
 
             var installation = new InstallationRequest(selectedFolder, MinecraftVersion: versionId,
-                LoaderName: useLoader ? GetSelectedLoaderName() ?? "" : "",
-                LoaderVersion: loaderVersion ?? "");
+                LoaderName: loaderName,
+                LoaderVersion: loaderVersion ?? "", Downloads: _downloadSettings);
             if (RestartForInstallationIfNeeded(installation)) return;
             await InstallGameAsync(installation);
         }
@@ -527,7 +538,7 @@ namespace QuickMinecraftDownloader
         /// </summary>
         private void SaveLastFolder()
         {
-            string folderPath = 输出文件夹.Text?.Trim();
+            string? folderPath = 输出文件夹.Text?.Trim();
             if (string.IsNullOrEmpty(folderPath)) return;
 
             var existing = _db.Query(x => x.Name == "LastFolder" && x.Value == folderPath)
@@ -548,7 +559,7 @@ namespace QuickMinecraftDownloader
                 });
             }
         }
-        private string GetSelectedLoaderName()
+        private string? GetSelectedLoaderName()
         {
             if (Forge.Checked) return "Forge";
             if (NeoForge.Checked) return "NeoForge";
@@ -566,9 +577,9 @@ namespace QuickMinecraftDownloader
 
 
         private async Task DownloadFileWithFallbackAsync(
-    string[] urls, string savePath, Action<int> progress = null)
+    string[] urls, string savePath, Action<int>? progress = null)
         {
-            Exception lastEx = null;
+            Exception? lastEx = null;
 
             foreach (var url in urls)
             {
@@ -583,11 +594,7 @@ namespace QuickMinecraftDownloader
                 {
                     lastEx = ex;
                     System.Diagnostics.Debug.WriteLine($"[Download] 失败：{url} | {ex.Message}");
-                    // 如果文件已经创建了一部分，删掉重试
-                    if (File.Exists(savePath))
-                    {
-                        try { File.Delete(savePath); } catch { }
-                    }
+                    // 下载器只替换校验成功的文件，失败的临时文件会自动清理。
                 }
             }
 
@@ -619,6 +626,8 @@ namespace QuickMinecraftDownloader
 
             // ---- 解析 client jar 地址 ----
             string clientUrl;
+            string? clientHash;
+            long? clientSize;
             using (var doc = JsonDocument.Parse(versionJson))
             {
                 if (!doc.RootElement.TryGetProperty("downloads", out var downloads) ||
@@ -627,7 +636,12 @@ namespace QuickMinecraftDownloader
                 {
                     throw new InvalidOperationException("版本 JSON 中缺少 client 下载地址。");
                 }
-                clientUrl = urlEl.GetString();
+                clientUrl = urlEl.GetString() ??
+                    throw new InvalidOperationException("版本 JSON 中的 client 下载地址为空。");
+                if (string.IsNullOrWhiteSpace(clientUrl))
+                    throw new InvalidOperationException("版本 JSON 中的 client 下载地址为空。");
+                clientHash = client.TryGetProperty("sha1", out var sha1) ? sha1.GetString() : null;
+                clientSize = client.TryGetProperty("size", out var size) ? size.GetInt64() : null;
             }
 
             // ---- 阶段 2：client jar（占 10~100%）----
@@ -636,52 +650,32 @@ namespace QuickMinecraftDownloader
             var downloadTimer = Stopwatch.StartNew();
             long lastReportedBytes = 0;
             long lastReportedMilliseconds = 0;
+            int highestPercent = 10;
 
-            using (var response = await _http.GetAsync(
-                clientUrl, HttpCompletionOption.ResponseHeadersRead))
-            {
-                response.EnsureSuccessStatusCode();
-
-                long? total = response.Content.Headers.ContentLength;
-
-                using var fs = new FileStream(
-                    jarPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-                using var stream = await response.Content.ReadAsStreamAsync();
-
-                var buffer = new byte[81920];
-                long readTotal = 0;
-                int read;
-                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            bool verified = await ModInstaller.DownloadAndVerifyAsync(clientUrl, jarPath, clientHash,
+                (readTotal, total) =>
                 {
-                    await fs.WriteAsync(buffer, 0, read);
-                    readTotal += read;
-
-                    long elapsedMilliseconds = downloadTimer.ElapsedMilliseconds;
-                    if (elapsedMilliseconds - lastReportedMilliseconds >= 250 ||
-                        (total.HasValue && total.Value > 0 && readTotal >= total.Value))
+                    long now = downloadTimer.ElapsedMilliseconds;
+                    if (readTotal < lastReportedBytes)
                     {
-                        if (total.HasValue && total.Value > 0)
-                        {
-                            int percent = 10 + (int)(readTotal * 90 / total.Value);
-                            report(percent, $"{entry.Id}.jar 下载中 {percent}%");
-                        }
-
-                        long elapsed = elapsedMilliseconds - lastReportedMilliseconds;
-                        double bytesPerSecond = elapsed > 0
-                            ? (readTotal - lastReportedBytes) * 1000d / elapsed
-                            : 0;
-                        reportDownloadProgress?.Invoke(new DownloadProgressInfo(
-                            entry.Id + ".jar",
-                            readTotal,
-                            total,
-                            bytesPerSecond,
-                            0,
-                            1));
                         lastReportedBytes = readTotal;
-                        lastReportedMilliseconds = elapsedMilliseconds;
+                        lastReportedMilliseconds = now;
                     }
-                }
-            }
+                    if (now - lastReportedMilliseconds < 250 && readTotal != total) return;
+                    long delta = readTotal - lastReportedBytes;
+                    double speed = now > lastReportedMilliseconds
+                        ? delta * 1000d / (now - lastReportedMilliseconds) : 0;
+                    if (total is > 0)
+                    {
+                        highestPercent = Math.Max(highestPercent, 10 + (int)(readTotal * 90d / total.Value));
+                        report(highestPercent, $"{entry.Id}.jar 下载中");
+                    }
+                    reportDownloadProgress?.Invoke(new DownloadProgressInfo(entry.Id + ".jar",
+                        readTotal, total, speed, 0, 1));
+                    lastReportedBytes = readTotal;
+                    lastReportedMilliseconds = now;
+                }, expectedSize: clientSize, httpClient: _http, downloadSettings: _downloadSettings);
+            if (!verified) throw new InvalidDataException("Minecraft 本体文件的大小或 SHA-1 校验失败，请重试。");
 
             long downloadedJarSize = new FileInfo(jarPath).Length;
             reportDownloadProgress?.Invoke(new DownloadProgressInfo(
@@ -758,13 +752,15 @@ namespace QuickMinecraftDownloader
                     }
                 }
 
-                string fileName = Path.GetFileNameWithoutExtension(progress.FileName);
-                string progressText = progress.TotalFiles > 0
+                string fileName = progress.IsAggregate ? progress.FileName : Path.GetFileNameWithoutExtension(progress.FileName);
+                string progressText = progress.IsAggregate
+                    ? $"已完成 {progress.CompletedFiles}/{progress.TotalFiles}，正在并行下载 {progress.ActiveFiles} 个文件 "
+                    : progress.TotalFiles > 0
                     ? $"({Math.Min(progress.CompletedFiles + (progress.IsComplete ? 0 : 1), progress.TotalFiles)}/{progress.TotalFiles}) {fileName} "
                     : $"{fileName} ";
-                progressText += progress.TotalBytes is > 0 ? $"{percent}%" : "?%";
+                progressText += progress.IsComplete || progress.TotalBytes is > 0 ? $"{percent}%" : "?%";
                 progressText += $" {FormatMegabytes(progress.BytesRead)}/";
-                progressText += progress.TotalBytes is > 0
+                progressText += progress.TotalBytes is >= 0
                     ? $"{FormatMegabytes(progress.TotalBytes.Value)}MB"
                     : "?MB";
                 progressText += $" {progress.BytesPerSecond * 8 / 1024 / 1024:0.#}Mbps";
@@ -959,7 +955,7 @@ namespace QuickMinecraftDownloader
 
         private async Task RunJavaInstallerAsync(string jarPath, string arguments)
         {
-            string javaExe = FindJavaExe();
+            string? javaExe = FindJavaExe();
             if (javaExe == null)
                 throw new InvalidOperationException("未找到可用的 Java，请先安装 Java 运行环境。");
 
@@ -996,17 +992,17 @@ namespace QuickMinecraftDownloader
                 throw new Exception($"安装器退出码 {process.ExitCode}：{stderr}\n{stdout}");
         }
 
-        private string FindJavaExe()
+        private string? FindJavaExe()
         {
             // 简单探测：JAVA_HOME → PATH
-            string javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+            string? javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
             if (!string.IsNullOrEmpty(javaHome))
             {
                 string path = Path.Combine(javaHome, "bin", "java.exe");
                 if (File.Exists(path)) return path;
             }
 
-            string pathEnv = Environment.GetEnvironmentVariable("PATH");
+            string? pathEnv = Environment.GetEnvironmentVariable("PATH");
             if (!string.IsNullOrEmpty(pathEnv))
             {
                 foreach (var dir in pathEnv.Split(Path.PathSeparator))
@@ -1019,31 +1015,22 @@ namespace QuickMinecraftDownloader
             return null;
         }
 
-        private async Task DownloadFileAsync(string url, string savePath, Action<int> progress = null)
+        private async Task DownloadFileAsync(string url, string savePath, Action<int>? progress = null)
         {
-            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-
-            long? total = response.Content.Headers.ContentLength;
-            using var fs = new FileStream(savePath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-            using var stream = await response.Content.ReadAsStreamAsync();
-
-            var buffer = new byte[81920];
-            long readTotal = 0;
-            int read;
-            while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
-            {
-                await fs.WriteAsync(buffer, 0, read);
-                readTotal += read;
-
-                if (total.HasValue && total.Value > 0 && progress != null)
+            int highestPercent = -1;
+            bool verified = await ModInstaller.DownloadAndVerifyAsync(url, savePath,
+                progress: (bytes, total) =>
                 {
-                    int percent = (int)(readTotal * 100 / total.Value);
-                    progress(percent);
-                }
-            }
-
-            progress?.Invoke(100);   // 确保最终 100
+                    if (total is > 0)
+                    {
+                        int percent = (int)Math.Min(100, bytes * 100d / total.Value);
+                        if (percent <= highestPercent) return;
+                        highestPercent = percent;
+                        progress?.Invoke(percent);
+                    }
+                }, httpClient: _http, downloadSettings: _downloadSettings);
+            if (!verified) throw new InvalidDataException("下载文件大小校验失败。");
+            progress?.Invoke(100);
         }
 
         private void 历史记录ToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1064,8 +1051,8 @@ namespace QuickMinecraftDownloader
             MessageBox.Show("暂无缓存", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        private CancellationTokenSource _loaderCheckCts;
-        private Dictionary<string, List<string>> _loaderVersionsCache;
+        private CancellationTokenSource _loaderCheckCts = new();
+        private Dictionary<string, List<string>> _loaderVersionsCache = new();
 
         private async void GameVers_SelectedIndexChanged(object sender, EventArgs e)
         {
@@ -1077,11 +1064,9 @@ namespace QuickMinecraftDownloader
             加载器版本.DataSource = null;
             加载器版本.Items.Clear();
 
-            if (GameVers.SelectedItem == null ||
-                GameVers.SelectedItem.ToString() == "未找到匹配版本")
+            if (GameVers.SelectedItem is not string mcVersion ||
+                string.IsNullOrWhiteSpace(mcVersion) || mcVersion == "未找到匹配版本")
                 return;
-
-            string mcVersion = GameVers.SelectedItem.ToString();
 
             安装进度.Visible = true;
             安装进度.Style = ProgressBarStyle.Marquee;
@@ -1135,9 +1120,7 @@ namespace QuickMinecraftDownloader
             加载器版本.DataSource = null;
             加载器版本.Items.Clear();
 
-            if (_loaderVersionsCache == null) return;
-
-            string key = 无加载器.Checked ? null :
+            string? key = 无加载器.Checked ? null :
                          Forge.Checked ? "Forge" :
                          NeoForge.Checked ? "NeoForge" :
                          Fabric.Checked ? "Fabric" :
@@ -1176,16 +1159,14 @@ namespace QuickMinecraftDownloader
         private void Forge_CheckedChanged(object sender, EventArgs e)
         {
 
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;   // 只处理“被选中”那次
+            if (sender is not RadioButton { Checked: true }) return;   // 只处理“被选中”那次
             FillLoaderVersions();
         }
 
         private void Optifine_CheckedChanged(object sender, EventArgs e)
         {
 
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;   // 只处理“被选中”那次
+            if (sender is not RadioButton { Checked: true }) return;   // 只处理“被选中”那次
             FillLoaderVersions();
 
         }
@@ -1193,8 +1174,7 @@ namespace QuickMinecraftDownloader
         private void Fabric_CheckedChanged(object sender, EventArgs e)
         {
 
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;   // 只处理“被选中”那次
+            if (sender is not RadioButton { Checked: true }) return;   // 只处理“被选中”那次
             FillLoaderVersions();
 
         }
@@ -1202,8 +1182,7 @@ namespace QuickMinecraftDownloader
         private void NeoForge_CheckedChanged(object sender, EventArgs e)
         {
 
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;   // 只处理“被选中”那次
+            if (sender is not RadioButton { Checked: true }) return;   // 只处理“被选中”那次
             FillLoaderVersions();
 
         }
@@ -1211,8 +1190,7 @@ namespace QuickMinecraftDownloader
         private void 无加载器_CheckedChanged(object sender, EventArgs e)
         {
 
-            RadioButton rb = sender as RadioButton;
-            if (rb == null || !rb.Checked) return;   // 只处理“被选中”那次
+            if (sender is not RadioButton { Checked: true }) return;   // 只处理“被选中”那次
             FillLoaderVersions();
 
         }
@@ -1234,12 +1212,97 @@ namespace QuickMinecraftDownloader
             _currentFrame += 1;
         }
 
+        private void DownloadSettingsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (_installationInProgress) return;
+            using var dialog = new DownloadSettingsDialog(_downloadSettings);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                DownloadSettingsStore.Save(dialog.Settings);
+                _downloadSettings = dialog.Settings;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "保存下载设置失败：" + ex.Message,
+                    "设置失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void CurseForgeApiKeyToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            string currentKey;
+            try
+            {
+                currentKey = CurseForgeApiKeyStore.Load();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "无法读取已保存的 CurseForge API 密钥。你仍可在设置窗口中输入新密钥并覆盖旧值。\n" + ex.Message,
+                    "密钥读取失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                currentKey = "";
+            }
+
+            using var dialog = new Form
+            {
+                Text = "CurseForge API 密钥设置",
+                ClientSize = new Size(520, 175),
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                ShowInTaskbar = false
+            };
+            var description = new Label
+            {
+                Text = "输入 CurseForge API 密钥。密钥将使用当前 Windows 用户加密保存在本机；留空可禁用 CurseForge ZIP 安装。",
+                Location = new Point(16, 14),
+                Size = new Size(488, 42)
+            };
+            var keyBox = new System.Windows.Forms.TextBox
+            {
+                Location = new Point(16, 62),
+                Size = new Size(488, 26),
+                UseSystemPasswordChar = true,
+                Text = currentKey
+            };
+            var save = new System.Windows.Forms.Button
+            {
+                Text = "保存",
+                DialogResult = DialogResult.OK,
+                Location = new Point(338, 122),
+                Size = new Size(78, 28)
+            };
+            var cancel = new System.Windows.Forms.Button
+            {
+                Text = "取消",
+                DialogResult = DialogResult.Cancel,
+                Location = new Point(426, 122),
+                Size = new Size(78, 28)
+            };
+            dialog.Controls.AddRange(new Control[] { description, keyBox, save, cancel });
+            dialog.AcceptButton = save;
+            dialog.CancelButton = cancel;
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                CurseForgeApiKeyStore.Save(keyBox.Text);
+                MessageBox.Show(this, "CurseForge API 密钥已保存。", "设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "保存 CurseForge API 密钥失败：" + ex.Message,
+                    "设置失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private async void 整合包ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (_installationInProgress) return;
             using (OpenFileDialog ofd = new OpenFileDialog())
             {
-                ofd.Filter = "Modrinth 整合包 (*.mrpack)|*.mrpack";
+                ofd.Filter = "Minecraft 整合包 (*.mrpack;*.zip)|*.mrpack;*.zip|所有文件 (*.*)|*.*";
                 ofd.Title = "请选择整合包文件";
 
                 if (ofd.ShowDialog() != DialogResult.OK) return;
@@ -1253,7 +1316,7 @@ namespace QuickMinecraftDownloader
                     return;
                 }
 
-                var installation = new InstallationRequest(selectedFolder, ModpackPath: modpackPath);
+                var installation = new InstallationRequest(selectedFolder, ModpackPath: modpackPath, Downloads: _downloadSettings);
                 if (RestartForInstallationIfNeeded(installation)) return;
                 await InstallModpackAsync(modpackPath, selectedFolder);
             }
@@ -1275,7 +1338,9 @@ namespace QuickMinecraftDownloader
             {
                 string mcDir = EnsureMinecraftDir(selectedFolder);
 
-                // 调用总调度器
+                string? curseForgeApiKey = Path.GetExtension(modpackPath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                    ? CurseForgeApiKeyStore.Load()
+                    : null;
                 var result = await ModpackInstaller.InstallAsync(
                     modpackPath,
                     mcDir,
@@ -1288,7 +1353,10 @@ namespace QuickMinecraftDownloader
                             安装进度.Value = v;
                         });
 
-                        if (!msg.StartsWith("(", StringComparison.Ordinal) &&
+                        if (msg.StartsWith("下载并校验完成：", StringComparison.Ordinal) ||
+                            msg.StartsWith("已校验，跳过：", StringComparison.Ordinal))
+                            AppendLogMessage(msg);
+                        else if (!msg.StartsWith("(", StringComparison.Ordinal) &&
                             !msg.Contains("下载中", StringComparison.Ordinal))
                             ReplaceLogProgress(msg);
                     },
@@ -1314,7 +1382,10 @@ namespace QuickMinecraftDownloader
                             });
                         }
                     },
-                    progress => UpdateDownloadProgress(progress, showSubProgress: true));
+                    progress => UpdateDownloadProgress(progress, showSubProgress: true),
+                    httpClient: null,
+                    curseForgeApiKey: curseForgeApiKey,
+                    downloadSettings: _downloadSettings);
 
                 installSucceeded = true;
                 安装进度.Value = 100;

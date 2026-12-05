@@ -37,6 +37,9 @@ namespace QuickMinecraftDownloader
             清除ToolStripMenuItem = new ToolStripMenuItem();
             历史记录ToolStripMenuItem = new ToolStripMenuItem();
             缓存ToolStripMenuItem = new ToolStripMenuItem();
+            设置ToolStripMenuItem = new ToolStripMenuItem();
+            CurseForgeApiKeyToolStripMenuItem = new ToolStripMenuItem();
+            下载设置ToolStripMenuItem = new ToolStripMenuItem();
             安装ToolStripMenuItem = new ToolStripMenuItem();
             java运行时ToolStripMenuItem = new ToolStripMenuItem();
             整合包ToolStripMenuItem = new ToolStripMenuItem();
@@ -99,7 +102,7 @@ namespace QuickMinecraftDownloader
             // 
             // 选项ToolStripMenuItem
             // 
-            选项ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { 清除ToolStripMenuItem });
+            选项ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { 清除ToolStripMenuItem, 设置ToolStripMenuItem });
             选项ToolStripMenuItem.Name = "选项ToolStripMenuItem";
             选项ToolStripMenuItem.Size = new Size(44, 21);
             选项ToolStripMenuItem.Text = "选项";
@@ -125,6 +128,27 @@ namespace QuickMinecraftDownloader
             缓存ToolStripMenuItem.Text = "缓存";
             缓存ToolStripMenuItem.Click += 缓存ToolStripMenuItem_Click;
             // 
+            // 设置ToolStripMenuItem
+            //
+            设置ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { CurseForgeApiKeyToolStripMenuItem, 下载设置ToolStripMenuItem });
+            设置ToolStripMenuItem.Name = "设置ToolStripMenuItem";
+            设置ToolStripMenuItem.Size = new Size(100, 22);
+            设置ToolStripMenuItem.Text = "设置";
+            //
+            // CurseForgeApiKeyToolStripMenuItem
+            //
+            CurseForgeApiKeyToolStripMenuItem.Name = "CurseForgeApiKeyToolStripMenuItem";
+            CurseForgeApiKeyToolStripMenuItem.Size = new Size(203, 22);
+            CurseForgeApiKeyToolStripMenuItem.Text = "CurseForge API 密钥...";
+            CurseForgeApiKeyToolStripMenuItem.Click += CurseForgeApiKeyToolStripMenuItem_Click;
+            //
+            // 下载设置ToolStripMenuItem
+            //
+            下载设置ToolStripMenuItem.Name = "下载设置ToolStripMenuItem";
+            下载设置ToolStripMenuItem.Size = new Size(203, 22);
+            下载设置ToolStripMenuItem.Text = "下载设置...";
+            下载设置ToolStripMenuItem.Click += DownloadSettingsToolStripMenuItem_Click;
+            //
             // 安装ToolStripMenuItem
             // 
             安装ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { java运行时ToolStripMenuItem, 整合包ToolStripMenuItem });
@@ -402,14 +426,18 @@ namespace QuickMinecraftDownloader
             // 
             // 子进度
             // 
+            子进度.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             子进度.Location = new Point(168, 294);
+            子进度.MinimumSize = new Size(150, 23);
             子进度.Name = "子进度";
             子进度.Size = new Size(456, 23);
             子进度.TabIndex = 17;
             // 
             // 日志
             // 
+            日志.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             日志.Location = new Point(168, 167);
+            日志.MinimumSize = new Size(150, 121);
             日志.Name = "日志";
             日志.ReadOnly = true;
             日志.Size = new Size(456, 121);
@@ -489,6 +517,9 @@ namespace QuickMinecraftDownloader
         private ToolStripMenuItem 安装ToolStripMenuItem;
         private ToolStripMenuItem java运行时ToolStripMenuItem;
         private ToolStripMenuItem 整合包ToolStripMenuItem;
+        private ToolStripMenuItem 设置ToolStripMenuItem;
+        private ToolStripMenuItem CurseForgeApiKeyToolStripMenuItem;
+        private ToolStripMenuItem 下载设置ToolStripMenuItem;
         private PictureBox 堆肥桶;
         private System.Windows.Forms.Timer timer1;
         private ProgressBar 子进度;

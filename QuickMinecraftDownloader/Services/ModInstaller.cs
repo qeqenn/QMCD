@@ -14,7 +14,9 @@ namespace QuickMinecraftDownloader.Services
         double BytesPerSecond,
         int CompletedFiles,
         int TotalFiles,
-        bool IsComplete = false);
+        bool IsComplete = false,
+        int ActiveFiles = 0,
+        bool IsAggregate = false);
 
     public static class ModInstaller
     {
@@ -37,7 +39,9 @@ namespace QuickMinecraftDownloader.Services
             Action<long, long?>? progress = null,
             long? expectedSize = null,
             HttpClient? httpClient = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyDictionary<string, string>? requestHeaders = null,
+            DownloadSettings? downloadSettings = null)
         {
             if (expectedHash is not null &&
                 ((expectedHash.Length != 40 && expectedHash.Length != 128) || !expectedHash.All(Uri.IsHexDigit)))
@@ -60,39 +64,19 @@ namespace QuickMinecraftDownloader.Services
             string tempPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".download";
             try
             {
-                using (var response = await (httpClient ?? _http).GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead, token))
-                {
-                    response.EnsureSuccessStatusCode();
-
-                    await using var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
-                    await using var stream = await response.Content.ReadAsStreamAsync(token);
-                    long? contentLength = response.Content.Headers.ContentLength;
-                    if (expectedSize.HasValue && contentLength.HasValue && contentLength.Value != expectedSize.Value)
-                        return false;
-
-                    var buffer = new byte[81920];
-                    long totalRead = 0;
-                    int read;
-                    while ((read = await stream.ReadAsync(buffer.AsMemory(), token)) > 0)
-                    {
-                        totalRead += read;
-                        if (expectedSize.HasValue && totalRead > expectedSize.Value)
-                            return false;
-                        await fs.WriteAsync(buffer.AsMemory(0, read), token);
-                        progress?.Invoke(totalRead, expectedSize ?? contentLength);
-                    }
-                    if ((expectedSize.HasValue && totalRead != expectedSize.Value) ||
-                        (contentLength.HasValue && totalRead != contentLength.Value))
-                        return false;
-                }
+                bool transferred = await HttpFileDownloader.DownloadAsync(httpClient ?? _http, downloadUri,
+                    tempPath, (downloadSettings ?? new DownloadSettings()).Normalize().ThreadsPerFile,
+                    expectedSize, progress, requestHeaders, token, hasContentHash: expectedHash is not null).ConfigureAwait(false);
+                if (!transferred) return false;
 
                 if (!string.IsNullOrEmpty(expectedHash))
                 {
-                    string actualHash = await ComputeHashAsync(tempPath, expectedHash.Length);
+                    string actualHash = await ComputeHashAsync(tempPath, expectedHash.Length, token).ConfigureAwait(false);
                     if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                         return false;
                 }
 
+                token.ThrowIfCancellationRequested();
                 File.Move(tempPath, targetPath, overwrite: true);
                 return true;
             }
@@ -116,7 +100,7 @@ namespace QuickMinecraftDownloader.Services
             }
         }
 
-        private static async Task<string> ComputeHashAsync(string filePath, int hashLength)
+        private static async Task<string> ComputeHashAsync(string filePath, int hashLength, CancellationToken cancellationToken)
         {
             await using var fs = File.OpenRead(filePath);
             using HashAlgorithm sha = hashLength switch
@@ -125,7 +109,7 @@ namespace QuickMinecraftDownloader.Services
                 128 => SHA512.Create(),
                 _ => throw new ArgumentException("仅支持 SHA-1 或 SHA-512 哈希。", nameof(hashLength))
             };
-            byte[] hash = await sha.ComputeHashAsync(fs);
+            byte[] hash = await sha.ComputeHashAsync(fs, cancellationToken).ConfigureAwait(false);
             return Convert.ToHexString(hash).ToLowerInvariant();
         }
     }

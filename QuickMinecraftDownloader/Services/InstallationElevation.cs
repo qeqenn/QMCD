@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Security.Principal;
 
@@ -11,7 +12,8 @@ public sealed record InstallationRequest(
     string? ModpackPath = null,
     string? MinecraftVersion = null,
     string LoaderName = "",
-    string LoaderVersion = "")
+    string LoaderVersion = "",
+    DownloadSettings? Downloads = null)
 {
     public string[] ToArguments()
     {
@@ -20,7 +22,7 @@ public sealed record InstallationRequest(
         if (ModpackPath is not null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(ModpackPath);
-            return ["--install-modpack", Path.GetFullPath(ModpackPath), output];
+            return AppendDownloadSettings(["--install-modpack", Path.GetFullPath(ModpackPath), output]);
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(MinecraftVersion);
@@ -35,7 +37,19 @@ public sealed record InstallationRequest(
         {
             throw new ArgumentException("未指定加载器，不能指定加载器版本。", nameof(LoaderVersion));
         }
-        return ["--install-game", MinecraftVersion, output, LoaderName, LoaderVersion];
+        return AppendDownloadSettings(["--install-game", MinecraftVersion, output, LoaderName, LoaderVersion]);
+    }
+
+    private string[] AppendDownloadSettings(string[] arguments)
+    {
+        if (Downloads is null) return arguments;
+        if (Downloads.ThreadsPerFile is < DownloadSettings.MinimumConcurrency or > DownloadSettings.MaximumConcurrency ||
+            Downloads.ConcurrentFiles is < DownloadSettings.MinimumConcurrency or > DownloadSettings.MaximumConcurrency)
+            throw new ArgumentOutOfRangeException(nameof(Downloads), "下载线程数和并发文件数必须在 1–16 范围内。");
+
+        return [.. arguments, "--download-settings",
+            Downloads.ThreadsPerFile.ToString(CultureInfo.InvariantCulture),
+            Downloads.ConcurrentFiles.ToString(CultureInfo.InvariantCulture)];
     }
 
     public static InstallationRequest? ParseArguments(IReadOnlyList<string> args)
@@ -43,11 +57,25 @@ public sealed record InstallationRequest(
         if (args.Count == 0) return null;
         InstallationRequest request = args.Count switch
         {
-            3 when args[0] == "--install-modpack" => new(args[2], ModpackPath: args[1]),
-            5 when args[0] == "--install-game" => new(args[2], MinecraftVersion: args[1],
+            3 or 6 when args[0] == "--install-modpack" => new(args[2], ModpackPath: args[1]),
+            5 or 8 when args[0] == "--install-game" => new(args[2], MinecraftVersion: args[1],
                 LoaderName: args[3], LoaderVersion: args[4]),
             _ => throw new ArgumentException("安装启动参数无效，请正常打开程序后重新选择安装。")
         };
+        if (args.Count is 6 or 8)
+        {
+            int settingsIndex = args.Count - 3;
+            if (args[settingsIndex] != "--download-settings")
+                throw new ArgumentException("安装启动参数中的下载设置标记无效。", nameof(args));
+            request = request with
+            {
+                Downloads = new DownloadSettings
+                {
+                    ThreadsPerFile = ParseConcurrency(args[settingsIndex + 1]),
+                    ConcurrentFiles = ParseConcurrency(args[settingsIndex + 2])
+                }
+            };
+        }
         // 与生成命令行时使用相同的校验，并固定路径，避免工作目录变化。
         string[] normalized = request.ToArguments();
         return request with
@@ -55,6 +83,14 @@ public sealed record InstallationRequest(
             OutputFolder = normalized[2],
             ModpackPath = request.ModpackPath is null ? null : normalized[1]
         };
+    }
+
+    private static int ParseConcurrency(string value)
+    {
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int concurrency) ||
+            concurrency is < DownloadSettings.MinimumConcurrency or > DownloadSettings.MaximumConcurrency)
+            throw new ArgumentException("下载线程数和并发文件数必须是 1–16 范围内的整数。");
+        return concurrency;
     }
 
     private static void ValidateVersion(string version)

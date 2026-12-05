@@ -1,4 +1,4 @@
-﻿using Optifine.Installer;
+using Optifine.Installer;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,7 +19,7 @@ namespace QuickMinecraftDownloader.Services
         private static async Task<string> GetStringWithRetryAsync(
     string url, int maxRetries = 2, CancellationToken token = default)
         {
-            Exception lastEx = null;
+            Exception? lastEx = null;
 
             for (int i = 0; i < maxRetries; i++)
             {
@@ -144,6 +144,7 @@ namespace QuickMinecraftDownloader.Services
 
             return arr.EnumerateArray()
                 .Select(x => x.GetString())
+                .OfType<string>()
                 .Where(v => !string.IsNullOrEmpty(v))
                 .OrderByDescending(v => v, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -228,6 +229,7 @@ namespace QuickMinecraftDownloader.Services
                             return ver.GetString();
                         return null;
                     })
+                    .OfType<string>()
                     .Where(v => !string.IsNullOrEmpty(v))
                     .ToList();
 
