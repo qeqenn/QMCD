@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="QuickMinecraftDownloader/QuickMinecraftDownloader.csproj" />
-  <Project Path="tests/QuickMinecraftDownloader.Tests/QuickMinecraftDownloader.Tests.csproj" />
-</Solution>
