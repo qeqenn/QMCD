@@ -79,10 +79,12 @@ namespace QuickMinecraftDownloader
             // menuStrip1
             // 
             menuStrip1.BackColor = SystemColors.Control;
+            menuStrip1.ImageScalingSize = new Size(32, 32);
             menuStrip1.Items.AddRange(new ToolStripItem[] { 文件ToolStripMenuItem, 选项ToolStripMenuItem, 安装ToolStripMenuItem });
             menuStrip1.Location = new Point(0, 0);
             menuStrip1.Name = "menuStrip1";
-            menuStrip1.Size = new Size(800, 25);
+            menuStrip1.Padding = new Padding(12, 4, 0, 4);
+            menuStrip1.Size = new Size(1600, 43);
             menuStrip1.TabIndex = 0;
             menuStrip1.Text = "menuStrip1";
             // 
@@ -90,13 +92,13 @@ namespace QuickMinecraftDownloader
             // 
             文件ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { 退出ToolStripMenuItem });
             文件ToolStripMenuItem.Name = "文件ToolStripMenuItem";
-            文件ToolStripMenuItem.Size = new Size(44, 21);
+            文件ToolStripMenuItem.Size = new Size(82, 35);
             文件ToolStripMenuItem.Text = "文件";
             // 
             // 退出ToolStripMenuItem
             // 
             退出ToolStripMenuItem.Name = "退出ToolStripMenuItem";
-            退出ToolStripMenuItem.Size = new Size(100, 22);
+            退出ToolStripMenuItem.Size = new Size(195, 44);
             退出ToolStripMenuItem.Text = "退出";
             退出ToolStripMenuItem.Click += 退出ToolStripMenuItem_Click;
             // 
@@ -104,78 +106,79 @@ namespace QuickMinecraftDownloader
             // 
             选项ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { 清除ToolStripMenuItem, 设置ToolStripMenuItem });
             选项ToolStripMenuItem.Name = "选项ToolStripMenuItem";
-            选项ToolStripMenuItem.Size = new Size(44, 21);
+            选项ToolStripMenuItem.Size = new Size(82, 35);
             选项ToolStripMenuItem.Text = "选项";
             // 
             // 清除ToolStripMenuItem
             // 
             清除ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { 历史记录ToolStripMenuItem, 缓存ToolStripMenuItem });
             清除ToolStripMenuItem.Name = "清除ToolStripMenuItem";
-            清除ToolStripMenuItem.Size = new Size(100, 22);
+            清除ToolStripMenuItem.Size = new Size(195, 44);
             清除ToolStripMenuItem.Text = "清除";
             // 
             // 历史记录ToolStripMenuItem
             // 
             历史记录ToolStripMenuItem.Name = "历史记录ToolStripMenuItem";
-            历史记录ToolStripMenuItem.Size = new Size(124, 22);
+            历史记录ToolStripMenuItem.Size = new Size(243, 44);
             历史记录ToolStripMenuItem.Text = "历史记录";
             历史记录ToolStripMenuItem.Click += 历史记录ToolStripMenuItem_Click;
             // 
             // 缓存ToolStripMenuItem
             // 
             缓存ToolStripMenuItem.Name = "缓存ToolStripMenuItem";
-            缓存ToolStripMenuItem.Size = new Size(124, 22);
+            缓存ToolStripMenuItem.Size = new Size(243, 44);
             缓存ToolStripMenuItem.Text = "缓存";
             缓存ToolStripMenuItem.Click += 缓存ToolStripMenuItem_Click;
             // 
             // 设置ToolStripMenuItem
-            //
+            // 
             设置ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { CurseForgeApiKeyToolStripMenuItem, 下载设置ToolStripMenuItem });
             设置ToolStripMenuItem.Name = "设置ToolStripMenuItem";
-            设置ToolStripMenuItem.Size = new Size(100, 22);
+            设置ToolStripMenuItem.Size = new Size(195, 44);
             设置ToolStripMenuItem.Text = "设置";
-            //
+            // 
             // CurseForgeApiKeyToolStripMenuItem
-            //
+            // 
             CurseForgeApiKeyToolStripMenuItem.Name = "CurseForgeApiKeyToolStripMenuItem";
-            CurseForgeApiKeyToolStripMenuItem.Size = new Size(203, 22);
+            CurseForgeApiKeyToolStripMenuItem.Size = new Size(397, 44);
             CurseForgeApiKeyToolStripMenuItem.Text = "CurseForge API 密钥...";
             CurseForgeApiKeyToolStripMenuItem.Click += CurseForgeApiKeyToolStripMenuItem_Click;
-            //
+            // 
             // 下载设置ToolStripMenuItem
-            //
+            // 
             下载设置ToolStripMenuItem.Name = "下载设置ToolStripMenuItem";
-            下载设置ToolStripMenuItem.Size = new Size(203, 22);
+            下载设置ToolStripMenuItem.Size = new Size(397, 44);
             下载设置ToolStripMenuItem.Text = "下载设置...";
             下载设置ToolStripMenuItem.Click += DownloadSettingsToolStripMenuItem_Click;
-            //
+            // 
             // 安装ToolStripMenuItem
             // 
             安装ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { java运行时ToolStripMenuItem, 整合包ToolStripMenuItem });
             安装ToolStripMenuItem.Name = "安装ToolStripMenuItem";
-            安装ToolStripMenuItem.Size = new Size(44, 21);
+            安装ToolStripMenuItem.Size = new Size(82, 35);
             安装ToolStripMenuItem.Text = "安装";
             // 
             // java运行时ToolStripMenuItem
             // 
             java运行时ToolStripMenuItem.Enabled = false;
             java运行时ToolStripMenuItem.Name = "java运行时ToolStripMenuItem";
-            java运行时ToolStripMenuItem.Size = new Size(137, 22);
+            java运行时ToolStripMenuItem.Size = new Size(268, 44);
             java运行时ToolStripMenuItem.Text = "Java运行时";
             // 
             // 整合包ToolStripMenuItem
             // 
             整合包ToolStripMenuItem.Name = "整合包ToolStripMenuItem";
-            整合包ToolStripMenuItem.Size = new Size(137, 22);
+            整合包ToolStripMenuItem.Size = new Size(268, 44);
             整合包ToolStripMenuItem.Text = "整合包";
             整合包ToolStripMenuItem.Click += 整合包ToolStripMenuItem_Click;
             // 
             // label1
             // 
             label1.AutoSize = true;
-            label1.Location = new Point(12, 31);
+            label1.Location = new Point(24, 57);
+            label1.Margin = new Padding(6, 0, 6, 0);
             label1.Name = "label1";
-            label1.Size = new Size(80, 17);
+            label1.Size = new Size(158, 31);
             label1.TabIndex = 1;
             label1.Text = "输出文件夹：";
             // 
@@ -183,17 +186,19 @@ namespace QuickMinecraftDownloader
             // 
             输出文件夹.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             输出文件夹.FormattingEnabled = true;
-            输出文件夹.Location = new Point(98, 28);
+            输出文件夹.Location = new Point(196, 51);
+            输出文件夹.Margin = new Padding(6, 5, 6, 5);
             输出文件夹.Name = "输出文件夹";
-            输出文件夹.Size = new Size(526, 25);
+            输出文件夹.Size = new Size(1048, 39);
             输出文件夹.TabIndex = 2;
             // 
             // 选择文件夹
             // 
             选择文件夹.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            选择文件夹.Location = new Point(630, 30);
+            选择文件夹.Location = new Point(1260, 55);
+            选择文件夹.Margin = new Padding(6, 5, 6, 5);
             选择文件夹.Name = "选择文件夹";
-            选择文件夹.Size = new Size(83, 23);
+            选择文件夹.Size = new Size(166, 42);
             选择文件夹.TabIndex = 3;
             选择文件夹.Text = "选择文件夹";
             选择文件夹.UseVisualStyleBackColor = true;
@@ -202,9 +207,10 @@ namespace QuickMinecraftDownloader
             // label2
             // 
             label2.AutoSize = true;
-            label2.Location = new Point(12, 66);
+            label2.Location = new Point(24, 120);
+            label2.Margin = new Padding(6, 0, 6, 0);
             label2.Name = "label2";
-            label2.Size = new Size(68, 17);
+            label2.Size = new Size(134, 31);
             label2.TabIndex = 4;
             label2.Text = "选择版本：";
             // 
@@ -212,18 +218,20 @@ namespace QuickMinecraftDownloader
             // 
             GameVers.DropDownStyle = ComboBoxStyle.DropDownList;
             GameVers.FormattingEnabled = true;
-            GameVers.Location = new Point(98, 63);
+            GameVers.Location = new Point(196, 115);
+            GameVers.Margin = new Padding(6, 5, 6, 5);
             GameVers.Name = "GameVers";
-            GameVers.Size = new Size(156, 25);
+            GameVers.Size = new Size(308, 39);
             GameVers.TabIndex = 5;
             GameVers.SelectedIndexChanged += GameVers_SelectedIndexChanged;
             // 
             // 正式版
             // 
             正式版.AutoSize = true;
-            正式版.Location = new Point(3, 3);
+            正式版.Location = new Point(6, 5);
+            正式版.Margin = new Padding(6, 5, 6, 5);
             正式版.Name = "正式版";
-            正式版.Size = new Size(62, 21);
+            正式版.Size = new Size(117, 35);
             正式版.TabIndex = 7;
             正式版.TabStop = true;
             正式版.Text = "正式版";
@@ -236,17 +244,19 @@ namespace QuickMinecraftDownloader
             GameVerPanel.Controls.Add(愚人节版);
             GameVerPanel.Controls.Add(预览版);
             GameVerPanel.Controls.Add(正式版);
-            GameVerPanel.Location = new Point(312, 63);
+            GameVerPanel.Location = new Point(624, 115);
+            GameVerPanel.Margin = new Padding(6, 5, 6, 5);
             GameVerPanel.Name = "GameVerPanel";
-            GameVerPanel.Size = new Size(293, 25);
+            GameVerPanel.Size = new Size(586, 46);
             GameVerPanel.TabIndex = 8;
             // 
             // 远古版
             // 
             远古版.AutoSize = true;
-            远古版.Location = new Point(219, 3);
+            远古版.Location = new Point(438, 5);
+            远古版.Margin = new Padding(6, 5, 6, 5);
             远古版.Name = "远古版";
-            远古版.Size = new Size(62, 21);
+            远古版.Size = new Size(117, 35);
             远古版.TabIndex = 10;
             远古版.TabStop = true;
             远古版.Text = "远古版";
@@ -256,9 +266,10 @@ namespace QuickMinecraftDownloader
             // 愚人节版
             // 
             愚人节版.AutoSize = true;
-            愚人节版.Location = new Point(139, 3);
+            愚人节版.Location = new Point(278, 5);
+            愚人节版.Margin = new Padding(6, 5, 6, 5);
             愚人节版.Name = "愚人节版";
-            愚人节版.Size = new Size(74, 21);
+            愚人节版.Size = new Size(141, 35);
             愚人节版.TabIndex = 9;
             愚人节版.TabStop = true;
             愚人节版.Text = "愚人节版";
@@ -268,9 +279,10 @@ namespace QuickMinecraftDownloader
             // 预览版
             // 
             预览版.AutoSize = true;
-            预览版.Location = new Point(71, 3);
+            预览版.Location = new Point(142, 5);
+            预览版.Margin = new Padding(6, 5, 6, 5);
             预览版.Name = "预览版";
-            预览版.Size = new Size(62, 21);
+            预览版.Size = new Size(117, 35);
             预览版.TabIndex = 8;
             预览版.TabStop = true;
             预览版.Text = "预览版";
@@ -279,9 +291,10 @@ namespace QuickMinecraftDownloader
             // 
             // 刷新GameVer
             // 
-            刷新GameVer.Location = new Point(260, 64);
+            刷新GameVer.Location = new Point(520, 117);
+            刷新GameVer.Margin = new Padding(6, 5, 6, 5);
             刷新GameVer.Name = "刷新GameVer";
-            刷新GameVer.Size = new Size(46, 23);
+            刷新GameVer.Size = new Size(92, 42);
             刷新GameVer.TabIndex = 9;
             刷新GameVer.Text = "刷新";
             刷新GameVer.UseVisualStyleBackColor = true;
@@ -290,9 +303,10 @@ namespace QuickMinecraftDownloader
             // label3
             // 
             label3.AutoSize = true;
-            label3.Location = new Point(12, 104);
+            label3.Location = new Point(24, 190);
+            label3.Margin = new Padding(6, 0, 6, 0);
             label3.Name = "label3";
-            label3.Size = new Size(80, 17);
+            label3.Size = new Size(158, 31);
             label3.TabIndex = 10;
             label3.Text = "选择加载器：";
             // 
@@ -303,18 +317,20 @@ namespace QuickMinecraftDownloader
             ModLoaderPanel.Controls.Add(NeoForge);
             ModLoaderPanel.Controls.Add(Forge);
             ModLoaderPanel.Controls.Add(无加载器);
-            ModLoaderPanel.Location = new Point(98, 100);
+            ModLoaderPanel.Location = new Point(196, 182);
+            ModLoaderPanel.Margin = new Padding(6, 5, 6, 5);
             ModLoaderPanel.Name = "ModLoaderPanel";
-            ModLoaderPanel.Size = new Size(358, 25);
+            ModLoaderPanel.Size = new Size(716, 46);
             ModLoaderPanel.TabIndex = 11;
             // 
             // Optifine
             // 
             Optifine.AutoSize = true;
             Optifine.Enabled = false;
-            Optifine.Location = new Point(271, 3);
+            Optifine.Location = new Point(542, 5);
+            Optifine.Margin = new Padding(6, 5, 6, 5);
             Optifine.Name = "Optifine";
-            Optifine.Size = new Size(72, 21);
+            Optifine.Size = new Size(138, 35);
             Optifine.TabIndex = 14;
             Optifine.TabStop = true;
             Optifine.Text = "Optifine";
@@ -325,9 +341,10 @@ namespace QuickMinecraftDownloader
             // 
             Fabric.AutoSize = true;
             Fabric.Enabled = false;
-            Fabric.Location = new Point(204, 3);
+            Fabric.Location = new Point(408, 5);
+            Fabric.Margin = new Padding(6, 5, 6, 5);
             Fabric.Name = "Fabric";
-            Fabric.Size = new Size(61, 21);
+            Fabric.Size = new Size(113, 35);
             Fabric.TabIndex = 13;
             Fabric.Text = "Fabric";
             Fabric.UseVisualStyleBackColor = true;
@@ -337,9 +354,10 @@ namespace QuickMinecraftDownloader
             // 
             NeoForge.AutoSize = true;
             NeoForge.Enabled = false;
-            NeoForge.Location = new Point(113, 3);
+            NeoForge.Location = new Point(226, 5);
+            NeoForge.Margin = new Padding(6, 5, 6, 5);
             NeoForge.Name = "NeoForge";
-            NeoForge.Size = new Size(85, 21);
+            NeoForge.Size = new Size(160, 35);
             NeoForge.TabIndex = 12;
             NeoForge.TabStop = true;
             NeoForge.Text = "NeoForge";
@@ -350,9 +368,10 @@ namespace QuickMinecraftDownloader
             // 
             Forge.AutoSize = true;
             Forge.Enabled = false;
-            Forge.Location = new Point(47, 3);
+            Forge.Location = new Point(94, 5);
+            Forge.Margin = new Padding(6, 5, 6, 5);
             Forge.Name = "Forge";
-            Forge.Size = new Size(60, 21);
+            Forge.Size = new Size(111, 35);
             Forge.TabIndex = 1;
             Forge.TabStop = true;
             Forge.Text = "Forge";
@@ -362,9 +381,10 @@ namespace QuickMinecraftDownloader
             // 无加载器
             // 
             无加载器.AutoSize = true;
-            无加载器.Location = new Point(3, 3);
+            无加载器.Location = new Point(6, 5);
+            无加载器.Margin = new Padding(6, 5, 6, 5);
             无加载器.Name = "无加载器";
-            无加载器.Size = new Size(38, 21);
+            无加载器.Size = new Size(69, 35);
             无加载器.TabIndex = 0;
             无加载器.TabStop = true;
             无加载器.Text = "无";
@@ -374,9 +394,10 @@ namespace QuickMinecraftDownloader
             // 扫描文件夹
             // 
             扫描文件夹.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            扫描文件夹.Location = new Point(719, 30);
+            扫描文件夹.Location = new Point(1438, 55);
+            扫描文件夹.Margin = new Padding(6, 5, 6, 5);
             扫描文件夹.Name = "扫描文件夹";
-            扫描文件夹.Size = new Size(75, 23);
+            扫描文件夹.Size = new Size(150, 42);
             扫描文件夹.TabIndex = 12;
             扫描文件夹.Text = "扫描";
             扫描文件夹.UseVisualStyleBackColor = true;
@@ -384,9 +405,10 @@ namespace QuickMinecraftDownloader
             // 
             // 开始安装
             // 
-            开始安装.Location = new Point(12, 138);
+            开始安装.Location = new Point(24, 252);
+            开始安装.Margin = new Padding(6, 5, 6, 5);
             开始安装.Name = "开始安装";
-            开始安装.Size = new Size(75, 23);
+            开始安装.Size = new Size(150, 42);
             开始安装.TabIndex = 13;
             开始安装.Text = "开始安装";
             开始安装.UseVisualStyleBackColor = true;
@@ -395,9 +417,10 @@ namespace QuickMinecraftDownloader
             // 安装进度
             // 
             安装进度.Dock = DockStyle.Bottom;
-            安装进度.Location = new Point(0, 427);
+            安装进度.Location = new Point(0, 779);
+            安装进度.Margin = new Padding(6, 5, 6, 5);
             安装进度.Name = "安装进度";
-            安装进度.Size = new Size(800, 23);
+            安装进度.Size = new Size(1600, 42);
             安装进度.TabIndex = 14;
             // 
             // 加载器版本
@@ -405,17 +428,19 @@ namespace QuickMinecraftDownloader
             加载器版本.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             加载器版本.DropDownStyle = ComboBoxStyle.DropDownList;
             加载器版本.FormattingEnabled = true;
-            加载器版本.Location = new Point(462, 100);
+            加载器版本.Location = new Point(924, 182);
+            加载器版本.Margin = new Padding(6, 5, 6, 5);
             加载器版本.Name = "加载器版本";
-            加载器版本.Size = new Size(162, 25);
+            加载器版本.Size = new Size(320, 39);
             加载器版本.TabIndex = 15;
             // 
             // 堆肥桶
             // 
             堆肥桶.Image = Properties.Resources.堆肥桶_empty;
-            堆肥桶.Location = new Point(12, 167);
+            堆肥桶.Location = new Point(24, 305);
+            堆肥桶.Margin = new Padding(6, 5, 6, 5);
             堆肥桶.Name = "堆肥桶";
-            堆肥桶.Size = new Size(150, 150);
+            堆肥桶.Size = new Size(300, 274);
             堆肥桶.TabIndex = 16;
             堆肥桶.TabStop = false;
             // 
@@ -427,28 +452,30 @@ namespace QuickMinecraftDownloader
             // 子进度
             // 
             子进度.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            子进度.Location = new Point(168, 294);
-            子进度.MinimumSize = new Size(150, 23);
+            子进度.Location = new Point(336, 536);
+            子进度.Margin = new Padding(6, 5, 6, 5);
+            子进度.MinimumSize = new Size(300, 42);
             子进度.Name = "子进度";
-            子进度.Size = new Size(456, 23);
+            子进度.Size = new Size(912, 42);
             子进度.TabIndex = 17;
             // 
             // 日志
             // 
             日志.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            日志.Location = new Point(168, 167);
-            日志.MinimumSize = new Size(150, 121);
+            日志.Location = new Point(336, 305);
+            日志.Margin = new Padding(6, 5, 6, 5);
+            日志.MinimumSize = new Size(296, 217);
             日志.Name = "日志";
             日志.ReadOnly = true;
-            日志.Size = new Size(456, 121);
+            日志.Size = new Size(908, 217);
             日志.TabIndex = 18;
             日志.Text = "";
             // 
             // Form1
             // 
-            AutoScaleDimensions = new SizeF(7F, 17F);
+            AutoScaleDimensions = new SizeF(14F, 31F);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(800, 450);
+            ClientSize = new Size(1600, 821);
             Controls.Add(日志);
             Controls.Add(子进度);
             Controls.Add(堆肥桶);
@@ -468,6 +495,7 @@ namespace QuickMinecraftDownloader
             Controls.Add(menuStrip1);
             Icon = (Icon)resources.GetObject("$this.Icon");
             MainMenuStrip = menuStrip1;
+            Margin = new Padding(6, 5, 6, 5);
             Name = "Form1";
             Text = "QMCD";
             Load += Form1_Load;
