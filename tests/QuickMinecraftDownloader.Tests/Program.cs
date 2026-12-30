@@ -38,6 +38,8 @@ internal static partial class Program
         ("lightweight loader endpoint metadata and Forge artifact normalization", LightweightLoaderAsync),
         ("missing files, zero-byte files and overrides-only packs", MissingFilesAndEmptyPacksAsync),
         ("Fabric Forge NeoForge Quilt exact loader coordinates", LoaderCoordinateMatrixAsync),
+        ("NeoForge version prefix supports versions without a patch number", NeoForgePrefixAsync),
+        ("NeoForge legacy 1.20.1 versions and numeric ordering", NeoForgeVersionOrderingAsync),
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
         ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync)
@@ -813,6 +815,32 @@ internal static partial class Program
             Assert.True(profile["mainClass"] is not null && !string.IsNullOrWhiteSpace(profile["mainClass"]!.GetValue<string>()), item.Name + " mainClass 缺失");
             Assert.True(profile["libraries"]!.AsArray().Any(x => x!["name"]!.GetValue<string>() == item.Coordinate), item.Name + " loader library 坐标不精确");
         }
+    }
+
+    private static Task NeoForgePrefixAsync()
+    {
+        Assert.Equal("20.2.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.20.2"));
+        Assert.Equal("21.0.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.21"));
+        Assert.Equal("21.1.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.21.1"));
+        Assert.Equal("26.1.", LoaderVersionChecker.GetNeoForgeVersionPrefix("26.1"));
+        Assert.Equal("26.1.1.", LoaderVersionChecker.GetNeoForgeVersionPrefix("26.1.1"));
+        Assert.Equal("", LoaderVersionChecker.GetNeoForgeVersionPrefix("25w14a"));
+        return Task.CompletedTask;
+    }
+
+    private static Task NeoForgeVersionOrderingAsync()
+    {
+        Assert.True(LoaderVersionChecker.CompareLoaderVersions("21.1.99", "21.1.172") < 0, "版本号必须按数字比较");
+        Assert.True(LoaderVersionChecker.CompareLoaderVersions("47.2.0", "47.10.0") < 0, "版本号必须按数字比较");
+        Assert.True(LoaderVersionChecker.CompareLoaderVersions("21.0.99-beta", "21.0.99") < 0, "预发布版本应低于同号正式版");
+        Assert.True(LoaderVersionChecker.CompareLoaderVersions("1.2.1", "1.2") > 0, "多出的数字段应视为更大的版本");
+        Assert.Equal("47.10.0,47.2.0,47.1.9", string.Join(",", LoaderVersionChecker.SortLoaderVersions(new[] { "47.2.0", "47.10.0", "47.1.9" })));
+        var legacy = LoaderVersionChecker.NormalizeNeoForge1201Versions(new[]
+        {
+            "1.20.1-47.1.7", "47.1.5", "1.20.1-47.1.106", "47.1.99", "1.20.1-47.1.99", "1.20.1-47.1.8"
+        });
+        Assert.Equal("47.1.106,47.1.99,47.1.8,47.1.7,47.1.5", string.Join(",", legacy));
+        return Task.CompletedTask;
     }
 
     private static async Task<ModpackInstallResult> InstallAsync(string pack, string mcDir, HttpClient http,
