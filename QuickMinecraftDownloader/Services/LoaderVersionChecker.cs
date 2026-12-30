@@ -151,6 +151,35 @@ namespace QuickMinecraftDownloader.Services
         }
 
         // ---------- NeoForge：按数字段精确匹配 ----------
+        /// <summary>
+        /// 计算 NeoForge 版本号前缀：MC 1.20.2 → "20.2."，MC 1.21（无补丁号）→ "21.0."，MC 26.1 → "26.1."；
+        /// 无法识别的版本（如快照）返回空串。
+        /// </summary>
+        public static string GetNeoForgeVersionPrefix(string mcVersion)
+        {
+            var mcParts = mcVersion.Split('.');
+
+            // 分支 A：处理 Minecraft 1.x 旧格式 (对应 NeoForge 旧版命名规则)
+            if (mcParts.Length >= 2 && mcParts[0] == "1")
+            {
+                // 旧规则：MC 1.20.2 -> NeoForge 以 "20.2." 开头；MC 1.21 没有补丁号，对应 "21.0."
+                return mcParts.Length >= 3
+                    ? $"{mcParts[1]}.{mcParts[2]}."
+                    : $"{mcParts[1]}.0.";
+            }
+            // 分支 B：处理 Minecraft 26.x+ 新格式 (对应 NeoForge 新版命名规则)
+            if (mcParts.Length >= 2 && int.TryParse(mcParts[0], out _))
+            {
+                // 新规则：MC 26.1 -> NeoForge 以 "26.1." 开头
+                // 前三位 (年.季.热修) 对应 MC 版本，因此我们用 "年.季." 作为前缀。
+                // 如果 MC 版本自带热修号 (如 26.1.1)，则要求更精确的 "26.1.1." 前缀。
+                return mcParts.Length >= 3
+                    ? $"{mcParts[0]}.{mcParts[1]}.{mcParts[2]}."  // MC 26.1.1 -> 匹配 "26.1.1."
+                    : $"{mcParts[0]}.{mcParts[1]}.";              // MC 26.1 -> 匹配 "26.1."
+            }
+            return "";
+        }
+
         private static async Task<List<string>> GetNeoForgeVersionsAsync(string mcVersion)
         {
             try
@@ -165,33 +194,12 @@ namespace QuickMinecraftDownloader.Services
                 string xml = await GetStringWithFallbackAsync(urls);
                 var doc = XDocument.Parse(xml);
                 var allVersions = doc.Descendants("version").Select(e => e.Value).ToList();
-                var matched = new List<string>();
-                var mcParts = mcVersion.Split('.');
-
-                // 分支 A：处理 Minecraft 1.x 旧格式 (对应 NeoForge 旧版命名规则)
-                if (mcParts.Length >= 2 && mcParts[0] == "1")
-                {
-                    // 旧规则：MC 1.20.2 -> NeoForge 以 "20.2." 开头
-                    string expectedPrefix = $"{mcParts[1]}.{mcParts[2]}.";
-
-                    matched = allVersions
+                string expectedPrefix = GetNeoForgeVersionPrefix(mcVersion);
+                var matched = string.IsNullOrEmpty(expectedPrefix)
+                    ? new List<string>()
+                    : allVersions
                         .Where(v => v.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
                         .ToList();
-                }
-                // 分支 B：处理 Minecraft 26.x+ 新格式 (对应 NeoForge 新版命名规则)
-                else if (mcParts.Length >= 2 && int.TryParse(mcParts[0], out _))
-                {
-                    // 新规则：MC 26.1 -> NeoForge 以 "26.1." 开头
-                    // 前三位 (年.季.热修) 对应 MC 版本，因此我们用 "年.季." 作为前缀。
-                    // 如果 MC 版本自带热修号 (如 26.1.1)，则要求更精确的 "26.1.1." 前缀。
-                    string expectedPrefix = mcParts.Length >= 3
-                        ? $"{mcParts[0]}.{mcParts[1]}.{mcParts[2]}."  // MC 26.1.1 -> 匹配 "26.1.1."
-                        : $"{mcParts[0]}.{mcParts[1]}.";              // MC 26.1 -> 匹配 "26.1."
-
-                    matched = allVersions
-                        .Where(v => v.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
-                        .ToList();
-                }
 
                 // 统一排序：版本号高的在前
                 return matched

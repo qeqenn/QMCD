@@ -38,6 +38,7 @@ internal static partial class Program
         ("lightweight loader endpoint metadata and Forge artifact normalization", LightweightLoaderAsync),
         ("missing files, zero-byte files and overrides-only packs", MissingFilesAndEmptyPacksAsync),
         ("Fabric Forge NeoForge Quilt exact loader coordinates", LoaderCoordinateMatrixAsync),
+        ("NeoForge version prefix supports versions without a patch number", NeoForgePrefixAsync),
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
         ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync)
@@ -813,6 +814,17 @@ internal static partial class Program
             Assert.True(profile["mainClass"] is not null && !string.IsNullOrWhiteSpace(profile["mainClass"]!.GetValue<string>()), item.Name + " mainClass 缺失");
             Assert.True(profile["libraries"]!.AsArray().Any(x => x!["name"]!.GetValue<string>() == item.Coordinate), item.Name + " loader library 坐标不精确");
         }
+    }
+
+    private static Task NeoForgePrefixAsync()
+    {
+        Assert.Equal("20.2.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.20.2"));
+        Assert.Equal("21.0.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.21"));
+        Assert.Equal("21.1.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.21.1"));
+        Assert.Equal("26.1.", LoaderVersionChecker.GetNeoForgeVersionPrefix("26.1"));
+        Assert.Equal("26.1.1.", LoaderVersionChecker.GetNeoForgeVersionPrefix("26.1.1"));
+        Assert.Equal("", LoaderVersionChecker.GetNeoForgeVersionPrefix("25w14a"));
+        return Task.CompletedTask;
     }
 
     private static async Task<ModpackInstallResult> InstallAsync(string pack, string mcDir, HttpClient http,
