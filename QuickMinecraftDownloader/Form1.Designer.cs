@@ -476,6 +476,7 @@ namespace QuickMinecraftDownloader
             AutoScaleDimensions = new SizeF(14F, 31F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(1600, 821);
+            Font = new System.Drawing.Font("Microsoft YaHei UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point);
             Controls.Add(日志);
             Controls.Add(子进度);
             Controls.Add(堆肥桶);
