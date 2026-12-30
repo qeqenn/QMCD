@@ -38,6 +38,7 @@ namespace QuickMinecraftDownloader
         internal Form1(InstallationRequest? installation)
         {
             InitializeComponent();
+            ApplyTheme();
             string dbPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "QuickMinecraftDownloader", "memories.json");
