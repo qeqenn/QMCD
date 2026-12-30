@@ -40,7 +40,8 @@ internal static partial class Program
         ("Fabric Forge NeoForge Quilt exact loader coordinates", LoaderCoordinateMatrixAsync),
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
-        ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync)
+        ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync),
+        ("game directory layout recognizes XFMCL-style roots", GameDirectoryLayoutAsync)
     };
 
     public static async Task<int> Main()
@@ -813,6 +814,32 @@ internal static partial class Program
             Assert.True(profile["mainClass"] is not null && !string.IsNullOrWhiteSpace(profile["mainClass"]!.GetValue<string>()), item.Name + " mainClass 缺失");
             Assert.True(profile["libraries"]!.AsArray().Any(x => x!["name"]!.GetValue<string>() == item.Coordinate), item.Name + " loader library 坐标不精确");
         }
+    }
+
+    private static Task GameDirectoryLayoutAsync()
+    {
+        using var work = TestWork.Create();
+
+        // 普通文件夹：在下面创建 .minecraft
+        string plain = work.Path("Games");
+        Directory.CreateDirectory(plain);
+        Assert.Equal(Path.Combine(plain, ".minecraft"), GameDirectoryLayout.Resolve(plain));
+
+        // 官方 .minecraft 目录：直接使用
+        string dotMinecraft = work.Path(".minecraft");
+        Assert.Equal(dotMinecraft, GameDirectoryLayout.Resolve(dotMinecraft));
+
+        // XFMCL 默认游戏目录 ...\XFMCL\minecraft：直接使用，不再嵌套 .minecraft
+        string xfmclRoot = work.Path("XFMCL", "minecraft");
+        Assert.Equal(xfmclRoot, GameDirectoryLayout.Resolve(xfmclRoot));
+        Assert.False(Directory.Exists(Path.Combine(xfmclRoot, ".minecraft")), "XFMCL 目录不应被再嵌套 .minecraft");
+
+        // 名字不带 minecraft、但已包含 versions 的启动器根目录：直接使用
+        string customRoot = work.Path("my-game");
+        Directory.CreateDirectory(Path.Combine(customRoot, "versions"));
+        Assert.Equal(customRoot, GameDirectoryLayout.Resolve(customRoot));
+        Assert.True(GameDirectoryLayout.HasGameFiles(customRoot), "包含 versions 的目录应识别为游戏根目录");
+        return Task.CompletedTask;
     }
 
     private static async Task<ModpackInstallResult> InstallAsync(string pack, string mcDir, HttpClient http,
