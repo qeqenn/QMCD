@@ -48,7 +48,7 @@ public sealed class DownloadSettingsDialog : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
 
-        var introduction = CreateLabel("设置下载并行度，两项均可设置为 1–16，默认均为 4。");
+        var introduction = CreateLabel("设置下载并行度，两项均可设置为 1–512，默认均为 32。");
         layout.Controls.Add(introduction, 0, 0);
         layout.SetColumnSpan(introduction, 2);
         layout.Controls.Add(CreateLabel("单文件下载线程数："), 0, 1);

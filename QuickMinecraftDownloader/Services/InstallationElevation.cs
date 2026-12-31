@@ -45,7 +45,7 @@ public sealed record InstallationRequest(
         if (Downloads is null) return arguments;
         if (Downloads.ThreadsPerFile is < DownloadSettings.MinimumConcurrency or > DownloadSettings.MaximumConcurrency ||
             Downloads.ConcurrentFiles is < DownloadSettings.MinimumConcurrency or > DownloadSettings.MaximumConcurrency)
-            throw new ArgumentOutOfRangeException(nameof(Downloads), "下载线程数和并发文件数必须在 1–16 范围内。");
+            throw new ArgumentOutOfRangeException(nameof(Downloads), "下载线程数和并发文件数必须在 1–512 范围内。");
 
         return [.. arguments, "--download-settings",
             Downloads.ThreadsPerFile.ToString(CultureInfo.InvariantCulture),
@@ -104,7 +104,7 @@ public sealed record InstallationRequest(
     {
         if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int concurrency) ||
             concurrency is < DownloadSettings.MinimumConcurrency or > DownloadSettings.MaximumConcurrency)
-            throw new ArgumentException("下载线程数和并发文件数必须是 1–16 范围内的整数。");
+            throw new ArgumentException("下载线程数和并发文件数必须是 1–512 范围内的整数。");
         return concurrency;
     }
 

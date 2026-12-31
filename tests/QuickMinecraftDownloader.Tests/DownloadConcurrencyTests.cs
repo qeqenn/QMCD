@@ -16,7 +16,7 @@ internal static partial class Program
     private static async Task RangeDownloadAsync()
     {
         using var work = TestWork.Create();
-        foreach (int threads in new[] { 1, 3, 16 })
+        foreach (int threads in new[] { 1, 3, 32, 512 })
         {
             var handler = new RangeHandler(LargeDownload);
             using var client = new HttpClient(handler);
@@ -233,13 +233,13 @@ internal static partial class Program
         string path = work.Path("settings", "download-settings.json");
         Assert.Equal(new DownloadSettings(), DownloadSettingsStore.Load(path));
         Assert.False(Directory.Exists(Path.GetDirectoryName(path)), "首次读取不能创建配置");
-        var expected = new DownloadSettings { ThreadsPerFile = 7, ConcurrentFiles = 2 };
+        var expected = new DownloadSettings { ThreadsPerFile = 32, ConcurrentFiles = 512 };
         DownloadSettingsStore.Save(expected, path);
         Assert.Equal(expected, DownloadSettingsStore.Load(path));
         DownloadSettingsStore.Save(new DownloadSettings { ThreadsPerFile = -1, ConcurrentFiles = 999 }, path);
         var actual = DownloadSettingsStore.Load(path);
         Assert.Equal(1, actual.ThreadsPerFile);
-        Assert.Equal(16, actual.ConcurrentFiles);
+        Assert.Equal(512, actual.ConcurrentFiles);
         await File.WriteAllTextAsync(path, "{broken");
         Assert.Equal(new DownloadSettings(), DownloadSettingsStore.Load(path));
         Assert.Equal("{broken", await File.ReadAllTextAsync(path), "损坏配置不能在读取时被覆盖");

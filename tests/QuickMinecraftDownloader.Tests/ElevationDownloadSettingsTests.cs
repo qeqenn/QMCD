@@ -20,8 +20,9 @@ internal static partial class Program
         var settingsCases = new[]
         {
             new DownloadSettings { ThreadsPerFile = 7, ConcurrentFiles = 2 },
-            new DownloadSettings { ThreadsPerFile = 1, ConcurrentFiles = 16 },
-            new DownloadSettings { ThreadsPerFile = 16, ConcurrentFiles = 1 }
+            new DownloadSettings(),
+            new DownloadSettings { ThreadsPerFile = 1, ConcurrentFiles = 512 },
+            new DownloadSettings { ThreadsPerFile = 512, ConcurrentFiles = 1 }
         };
 
         CultureInfo previousCulture = CultureInfo.CurrentCulture;
@@ -61,7 +62,7 @@ internal static partial class Program
 
         string[] malformedNumbers =
         [
-            "", "0", "17", "-1", "+4", " 4", "4 ", "4.0", "1,000", "NaN", "2147483648", "٤"
+            "", "0", "513", "-1", "+4", " 4", "4 ", "4.0", "1,000", "NaN", "2147483648", "٤"
         ];
         foreach (InstallationRequest legacy in legacyRequests)
         {
@@ -100,9 +101,9 @@ internal static partial class Program
             foreach (DownloadSettings invalid in new[]
             {
                 new DownloadSettings { ThreadsPerFile = 0 },
-                new DownloadSettings { ThreadsPerFile = 17 },
+                new DownloadSettings { ThreadsPerFile = 513 },
                 new DownloadSettings { ConcurrentFiles = 0 },
-                new DownloadSettings { ConcurrentFiles = 17 },
+                new DownloadSettings { ConcurrentFiles = 513 },
                 new DownloadSettings { ThreadsPerFile = int.MinValue, ConcurrentFiles = int.MaxValue }
             })
             {

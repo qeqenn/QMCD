@@ -3,10 +3,10 @@ namespace QuickMinecraftDownloader.Services;
 public sealed record DownloadSettings
 {
     public const int MinimumConcurrency = 1;
-    public const int MaximumConcurrency = 16;
+    public const int MaximumConcurrency = 512;
 
-    public int ThreadsPerFile { get; init; } = 4;
-    public int ConcurrentFiles { get; init; } = 4;
+    public int ThreadsPerFile { get; init; } = 32;
+    public int ConcurrentFiles { get; init; } = 32;
 
     public DownloadSettings Normalize() => this with
     {
