@@ -1,0 +1,242 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json.Nodes;
+using QuickMinecraftDownloader.Services;
+
+namespace QuickMinecraftDownloader.Tests;
+
+/// <summary>懒人包与嵌套包安装的回归测试。</summary>
+internal static partial class Program
+{
+    private static async Task LazyPackInstallAsync()
+    {
+        using var work = TestWork.Create();
+        string zip = work.Path("我的懒人包.zip");
+        await CreateLazyPackAsync(zip, "游戏目录/.minecraft", "1.20.1");
+
+        string mcDir = work.Path("mc");
+        int callbacks = 0;
+        var messages = new List<string>();
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(
+            zip, mcDir, (_, message) => messages.Add(message),
+            (mc, loader, version, _) =>
+            {
+                callbacks++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(0, callbacks, "懒人包不应触发游戏本体下载流程");
+        Assert.Equal("lazy", result.Kind, "懒人包结果类型必须为 lazy");
+        Assert.Equal("我的懒人包", result.Name, "懒人包名称应取自压缩包文件名");
+        Assert.True(result.VersionId.Contains("1.20.1"), "懒人包应识别出内置版本");
+        Assert.Equal(mcDir, result.GameDirectory, "懒人包应安装到目标游戏目录");
+
+        string versionJson = Path.Combine(mcDir, "versions", "1.20.1", "1.20.1.json");
+        Assert.True(File.Exists(versionJson), "懒人包应还原版本 JSON");
+        string modFile = Path.Combine(mcDir, "mods", "example.jar");
+        Assert.True(File.Exists(modFile), "懒人包应还原模组文件");
+        Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(mcDir, "config", "demo.txt")),
+            "懒人包应还原配置目录");
+        Assert.True(File.Exists(Path.Combine(mcDir, "assets", "pack.txt")), "懒人包应还原资源目录");
+        Assert.False(Directory.Exists(Path.Combine(mcDir, "游戏目录")), "不应残留解压前缀目录");
+        Assert.False(File.Exists(Path.Combine(mcDir, "README.txt")), "压缩包中 .minecraft 之外的文件不应被安装");
+    }
+
+    private static async Task LazyPackPreservesLauncherProfilesAsync()
+    {
+        using var work = TestWork.Create();
+        string zip = work.Path("带配置.zip");
+        await CreateLazyPackAsync(zip, ".minecraft", "1.20.1", includeLauncherProfiles: true);
+
+        string mcDir = work.Path("mc");
+        Directory.CreateDirectory(mcDir);
+        string profilesPath = Path.Combine(mcDir, "launcher_profiles.json");
+        await File.WriteAllTextAsync(profilesPath, "{\"profiles\":{\"keep-me\":{\"name\":\"保留\"}}}");
+
+        await ModpackInstaller.InstallAsync(zip, mcDir, (_, _) => { }, (_, _, _, _) => Task.CompletedTask);
+
+        string content = await File.ReadAllTextAsync(profilesPath);
+        Assert.True(content.Contains("keep-me"), "懒人包不应覆盖已有的启动器配置");
+        Assert.True(File.Exists(Path.Combine(mcDir, "versions", "1.20.1", "1.20.1.json")),
+            "即使保留启动器配置，其余文件仍应安装");
+    }
+
+    private static async Task LazyPackRootLayoutAsync()
+    {
+        using var work = TestWork.Create();
+        string zip = work.Path("根部布局.zip");
+        // versions/ 直接位于压缩包根部（部分懒人包不做 .minecraft 目录层）
+        await CreateLazyPackAsync(zip, "", "1.21.1");
+
+        string mcDir = work.Path("mc");
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(
+            zip, mcDir, (_, _) => { }, (_, _, _, _) => Task.CompletedTask);
+
+        Assert.Equal("lazy", result.Kind);
+        Assert.True(File.Exists(Path.Combine(mcDir, "versions", "1.21.1", "1.21.1.json")),
+            "根部布局的懒人包也应被识别并安装");
+    }
+
+    private static async Task LazyPackRejectsInvalidAsync()
+    {
+        using var work = TestWork.Create();
+        string zip = work.Path("普通压缩包.zip");
+        using (var stream = File.Create(zip))
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("readme.txt");
+            await using var output = entry.Open();
+            await output.WriteAsync(Encoding.UTF8.GetBytes("不是懒人包"));
+        }
+
+        string mcDir = work.Path("mc");
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => ModpackInstaller.InstallAsync(zip, mcDir, (_, _) => { }, (_, _, _, _) => Task.CompletedTask),
+            "无法识别的 ZIP 必须给出明确错误");
+    }
+
+    private static async Task NestedMrpackAsync()
+    {
+        using var work = TestWork.Create();
+        string innerPack = work.Path("inner.mrpack");
+        await CreatePackAsync(innerPack, "Nested Pack", "1.0.0", "1.20.1", "fabric-loader", "0.16.10",
+            Array.Empty<PackFile>(),
+            new Dictionary<string, byte[]> { ["overrides/config/nested.txt"] = Encoding.UTF8.GetBytes("nested") });
+
+        string outerZip = work.Path("外层.zip");
+        await CreateOuterZipAsync(outerZip, ("packs/inner.mrpack", await File.ReadAllBytesAsync(innerPack)));
+
+        string mcDir = work.Path("mc");
+        var messages = new List<string>();
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(
+            outerZip, mcDir, (_, message) => messages.Add(message),
+            (mc, loader, version, _) =>
+            {
+                Assert.Equal("1.20.1", mc);
+                Assert.Equal("Fabric", loader);
+                Assert.Equal("0.16.10", version);
+                WriteInstalled(mcDir, mc, loader, version);
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal("Nested Pack", result.Name, "嵌套 mrpack 应走现成的 Modrinth 安装流程");
+        Assert.Equal("1.0.0", result.Version);
+        Assert.Equal("nested", await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "config", "nested.txt")),
+            "嵌套整合包内容应被安装");
+        Assert.True(messages.Any(m => m.Contains("嵌套")), "日志应提示检测到嵌套包");
+    }
+
+    private static async Task NestedCurseForgeAsync()
+    {
+        using var work = TestWork.Create();
+        string innerZip = work.Path("inner.zip");
+        await CreateCurseForgePackAsync(innerZip, "Nested CF", "3.0", "1.20.1", "fabric-0.16.10",
+            Array.Empty<(long, long, bool)>(),
+            new Dictionary<string, byte[]> { ["config/cf.txt"] = Encoding.UTF8.GetBytes("cf") });
+
+        string outerZip = work.Path("外层.zip");
+        await CreateOuterZipAsync(outerZip, ("inner.zip", await File.ReadAllBytesAsync(innerZip)));
+
+        string mcDir = work.Path("mc");
+        using var http = new HttpClient(new FakeHttpMessageHandler());
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(
+            outerZip, mcDir, (_, _) => { },
+            (mc, loader, version, _) =>
+            {
+                WriteInstalled(mcDir, mc, loader, version);
+                return Task.CompletedTask;
+            }, httpClient: http, curseForgeApiKey: "test-api-key");
+
+        Assert.Equal("Nested CF", result.Name, "嵌套 CurseForge ZIP 应走现成的 CurseForge 安装流程");
+        Assert.Equal("3.0", result.Version);
+        Assert.Equal("cf", await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "config", "cf.txt")));
+    }
+
+    private static async Task NestedLazyPackAsync()
+    {
+        using var work = TestWork.Create();
+        string innerZip = work.Path("inner-lazy.zip");
+        await CreateLazyPackAsync(innerZip, ".minecraft", "1.20.1");
+
+        string outerZip = work.Path("外层.zip");
+        await CreateOuterZipAsync(outerZip, ("packs/inner-lazy.zip", await File.ReadAllBytesAsync(innerZip)));
+
+        string mcDir = work.Path("mc");
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(
+            outerZip, mcDir, (_, _) => { }, (_, _, _, _) => Task.CompletedTask);
+
+        Assert.Equal("lazy", result.Kind, "嵌套懒人包应走懒人包安装流程");
+        Assert.True(File.Exists(Path.Combine(mcDir, "versions", "1.20.1", "1.20.1.json")),
+            "嵌套懒人包内容应被安装");
+    }
+
+    private static async Task NestedPrefersShallowestAsync()
+    {
+        using var work = TestWork.Create();
+        string shallow = work.Path("shallow.zip");
+        await CreateCurseForgePackAsync(shallow, "Shallow", "1", "1.20.1", "",
+            Array.Empty<(long, long, bool)>());
+        string deep = work.Path("deep.zip");
+        await CreateCurseForgePackAsync(deep, "Deep", "1", "1.20.1", "",
+            Array.Empty<(long, long, bool)>());
+
+        string outerZip = work.Path("外层.zip");
+        await CreateOuterZipAsync(outerZip,
+            ("a/b/deep/deep.zip", await File.ReadAllBytesAsync(deep)),
+            ("top.zip", await File.ReadAllBytesAsync(shallow)));
+
+        string mcDir = work.Path("mc");
+        using var http = new HttpClient(new FakeHttpMessageHandler());
+        ModpackInstallResult result = await ModpackInstaller.InstallAsync(
+            outerZip, mcDir, (_, _) => { },
+            (mc, loader, version, _) =>
+            {
+                WriteInstalled(mcDir, mc, loader, version);
+                return Task.CompletedTask;
+            }, httpClient: http, curseForgeApiKey: "test-api-key");
+
+        Assert.Equal("Shallow", result.Name, "应优先安装层级更浅的嵌套包");
+    }
+
+    private static async Task CreateLazyPackAsync(string path, string root, string versionId,
+        bool includeLauncherProfiles = false)
+    {
+        using var stream = File.Create(path);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
+        string prefix = root.Length == 0 ? "" : root.TrimEnd('/') + "/";
+
+        var versionJson = new JsonObject
+        {
+            ["id"] = versionId,
+            ["mainClass"] = "net.minecraft.client.main.Main",
+            ["libraries"] = new JsonArray()
+        };
+        await AddEntry(archive, prefix + "versions/" + versionId + "/" + versionId + ".json",
+            Encoding.UTF8.GetBytes(versionJson.ToJsonString()));
+        await AddEntry(archive, prefix + "versions/" + versionId + "/" + versionId + ".jar",
+            Encoding.UTF8.GetBytes("fake-jar"));
+        await AddEntry(archive, prefix + "mods/example.jar", Encoding.UTF8.GetBytes("fake-mod"));
+        await AddEntry(archive, prefix + "config/demo.txt", Encoding.UTF8.GetBytes("hello"));
+        await AddEntry(archive, prefix + "assets/pack.txt", Encoding.UTF8.GetBytes("asset"));
+        if (includeLauncherProfiles)
+            await AddEntry(archive, prefix + "launcher_profiles.json",
+                Encoding.UTF8.GetBytes("{\"profiles\":{\"from-pack\":{}}}"));
+        if (prefix.Length > 0)
+            await AddEntry(archive, "README.txt", Encoding.UTF8.GetBytes("说明文件"));
+    }
+
+    private static async Task CreateOuterZipAsync(string path, params (string Name, byte[] Content)[] entries)
+    {
+        using var stream = File.Create(path);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
+        foreach ((string name, byte[] content) in entries)
+            await AddEntry(archive, name, content);
+    }
+
+    private static async Task AddEntry(ZipArchive archive, string name, byte[] content)
+    {
+        var entry = archive.CreateEntry(name);
+        await using var output = entry.Open();
+        await output.WriteAsync(content);
+    }
+}

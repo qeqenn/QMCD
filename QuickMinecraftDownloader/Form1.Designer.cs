@@ -40,6 +40,7 @@ namespace QuickMinecraftDownloader
             设置ToolStripMenuItem = new ToolStripMenuItem();
             CurseForgeApiKeyToolStripMenuItem = new ToolStripMenuItem();
             下载设置ToolStripMenuItem = new ToolStripMenuItem();
+            打开方式管理ToolStripMenuItem = new ToolStripMenuItem();
             安装ToolStripMenuItem = new ToolStripMenuItem();
             java运行时ToolStripMenuItem = new ToolStripMenuItem();
             整合包ToolStripMenuItem = new ToolStripMenuItem();
@@ -130,7 +131,7 @@ namespace QuickMinecraftDownloader
             // 
             // 设置ToolStripMenuItem
             //
-            设置ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { CurseForgeApiKeyToolStripMenuItem, 下载设置ToolStripMenuItem });
+            设置ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { CurseForgeApiKeyToolStripMenuItem, 下载设置ToolStripMenuItem, 打开方式管理ToolStripMenuItem });
             设置ToolStripMenuItem.Name = "设置ToolStripMenuItem";
             设置ToolStripMenuItem.Size = new Size(100, 22);
             设置ToolStripMenuItem.Text = "设置";
@@ -148,6 +149,13 @@ namespace QuickMinecraftDownloader
             下载设置ToolStripMenuItem.Size = new Size(203, 22);
             下载设置ToolStripMenuItem.Text = "下载设置...";
             下载设置ToolStripMenuItem.Click += DownloadSettingsToolStripMenuItem_Click;
+            //
+            // 打开方式管理ToolStripMenuItem
+            //
+            打开方式管理ToolStripMenuItem.Name = "打开方式管理ToolStripMenuItem";
+            打开方式管理ToolStripMenuItem.Size = new Size(203, 22);
+            打开方式管理ToolStripMenuItem.Text = "打开方式管理...";
+            打开方式管理ToolStripMenuItem.Click += 打开方式管理ToolStripMenuItem_Click;
             //
             // 安装ToolStripMenuItem
             // 
@@ -520,6 +528,7 @@ namespace QuickMinecraftDownloader
         private ToolStripMenuItem 设置ToolStripMenuItem;
         private ToolStripMenuItem CurseForgeApiKeyToolStripMenuItem;
         private ToolStripMenuItem 下载设置ToolStripMenuItem;
+        private ToolStripMenuItem 打开方式管理ToolStripMenuItem;
         private PictureBox 堆肥桶;
         private System.Windows.Forms.Timer timer1;
         private ProgressBar 子进度;

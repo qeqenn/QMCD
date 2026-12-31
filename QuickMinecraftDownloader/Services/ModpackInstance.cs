@@ -8,7 +8,8 @@ namespace QuickMinecraftDownloader.Services;
 
 public sealed record ModpackInstallResult(
     string Name, string Version, string MinecraftVersion, string LoaderName,
-    string LoaderVersion, string VersionId, string GameDirectory, int FileCount);
+    string LoaderVersion, string VersionId, string GameDirectory, int FileCount,
+    string Kind = "modpack");
 
 /// <summary>将整合包内容和启动器运行目录绑定，避免配置写到另一个版本的目录。</summary>
 internal static class ModpackInstance
