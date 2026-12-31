@@ -263,7 +263,13 @@ namespace QuickMinecraftDownloader
             {
                 // 每个盘一个后台任务，并行跑
                 var tasks = drives.Select(drive => Task.Run(() =>
-                    FolderScanner.Scan(drive, keyword, maxDepth: 6, maxResults: 200)))
+                {
+                    var found = FolderScanner.Scan(drive, keyword, maxDepth: 6, maxResults: 200);
+                    // 兼容 XFMCL 等启动器：游戏根目录名可能是 minecraft（不含点号），只保留已有游戏文件的目录
+                    found.AddRange(FolderScanner.Scan(drive, "minecraft", exactMatch: true, maxDepth: 6, maxResults: 200)
+                        .Where(path => GameDirectoryLayout.HasGameFiles(path)));
+                    return found;
+                }))
                     .ToArray();
 
                 var resultsPerDrive = await Task.WhenAll(tasks);
@@ -416,39 +422,6 @@ namespace QuickMinecraftDownloader
             ApplyVersionFilter();
         }
 
-        /// <summary>判断路径最后一级目录名是否为 .minecraft（忽略大小写）</summary>
-        private static bool IsMinecraftFolder(string path)
-        {
-            string trimmed = path.TrimEnd(
-                Path.DirectorySeparatorChar,
-                Path.AltDirectorySeparatorChar);
-
-            string name = Path.GetFileName(trimmed);
-            return string.Equals(name, ".minecraft", StringComparison.OrdinalIgnoreCase);
-        }
-
-        /// <summary>
-        /// 返回真正要写入的 .minecraft 路径：
-        /// 选中目录本身就是 .minecraft → 直接用；
-        /// 否则在其下创建 .minecraft。
-        /// </summary>
-        private static string EnsureMinecraftDir(string selectedFolder)
-        {
-            if (!Directory.Exists(selectedFolder))
-                Directory.CreateDirectory(selectedFolder);
-
-            if (IsMinecraftFolder(selectedFolder))
-            {
-                return selectedFolder.TrimEnd(
-                    Path.DirectorySeparatorChar,
-                    Path.AltDirectorySeparatorChar);
-            }
-
-            string mcDir = Path.Combine(selectedFolder, ".minecraft");
-            Directory.CreateDirectory(mcDir);
-            return mcDir;
-        }
-
         private void StartAnimate()
         {
 
@@ -533,7 +506,7 @@ namespace QuickMinecraftDownloader
                 var entry = _cachedVersions?.FirstOrDefault(v => v.Id == versionId)
                     ?? (await VersionManifestService.GetAsync()).Versions.FirstOrDefault(v => v.Id == versionId)
                     ?? throw new InvalidOperationException($"无法从 Minecraft 官方版本清单中找到 {versionId}。");
-                string mcDir = EnsureMinecraftDir(selectedFolder);
+                string mcDir = GameDirectoryLayout.Resolve(selectedFolder);
 
                 // ---- 阶段 1：原版下载，0~70% ----
                 await InstallVersionAsync(entry, mcDir, (percent, msg) =>
@@ -1436,7 +1409,7 @@ namespace QuickMinecraftDownloader
 
             try
             {
-                string mcDir = EnsureMinecraftDir(selectedFolder);
+                string mcDir = GameDirectoryLayout.Resolve(selectedFolder);
 
                 string? curseForgeApiKey = Path.GetExtension(modpackPath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
                     ? CurseForgeApiKeyStore.Load()

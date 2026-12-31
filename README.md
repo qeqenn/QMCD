@@ -46,9 +46,9 @@
 5. 点击“开始安装”，确认管理员授权，等待完成提示。
 6. 在启动器中选择同一个游戏根目录及已安装版本，补全运行所需文件后启动游戏。
 
-**输出目录规则**：选择的目录名为 `.minecraft` 时，直接安装到该目录；选择其他目录时，会在其下创建或使用 `.minecraft`。
+**输出目录规则**：选择的目录本身已经是游戏根目录时（目录名为 `.minecraft` 或 `minecraft`，或已包含 `versions` / `libraries` 文件夹，例如 XFMCL 默认的 `%APPDATA%\XFMCL\minecraft`），直接安装到该目录；选择其他目录时，会在其下创建或使用 `.minecraft`。
 
-例如，选择 `D:\Games\Minecraft`，实际游戏根目录为 `D:\Games\Minecraft\.minecraft`。
+例如，选择 `D:\Games\MC`，实际游戏根目录为 `D:\Games\MC\.minecraft`；选择 `%APPDATA%\XFMCL\minecraft` 时直接安装到该目录，XFMCL 可以直接识别安装的版本。「扫描」也会找出已有 `versions` 或 `libraries` 的 `minecraft` 目录。
 
 ### 调整下载速度与并发
 
