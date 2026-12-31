@@ -213,8 +213,26 @@ namespace QuickMinecraftDownloader
                 // 4. 获取用户选择的文件夹路径
                 string selectedPath = dialog.SelectedPath;
 
-                // 将路径显示在文本框
-                输出文件夹.Text = selectedPath;
+                // 扫描后下拉框会变成不可编辑的列表样式，且数据源绑定时直接设置 Text 不会生效；
+                // 这里把选中的目录加入列表并选中，同时保留已有的历史/扫描结果。
+                var existing = 输出文件夹.DataSource is System.Collections.IEnumerable bound
+                    ? bound.Cast<object>()
+                    : 输出文件夹.Items.Cast<object>();
+                var paths = existing
+                    .OfType<string>()
+                    .Where(path => !string.IsNullOrWhiteSpace(path) &&
+                        !path.StartsWith("扫描中：", StringComparison.Ordinal))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (!paths.Contains(selectedPath, StringComparer.OrdinalIgnoreCase))
+                    paths.Insert(0, selectedPath);
+                string chosen = paths.First(path => string.Equals(path, selectedPath, StringComparison.OrdinalIgnoreCase));
+
+                输出文件夹.DataSource = null;
+                输出文件夹.Items.Clear();
+                foreach (string path in paths)
+                    输出文件夹.Items.Add(path);
+                输出文件夹.SelectedItem = chosen;
             }
 
         }
