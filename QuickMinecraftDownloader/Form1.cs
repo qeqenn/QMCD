@@ -23,6 +23,7 @@ namespace QuickMinecraftDownloader
         {
             _installationInProgress = installing;
             下载设置ToolStripMenuItem.Enabled = !installing;
+            打开方式管理ToolStripMenuItem.Enabled = !installing;
             开始安装.Enabled = 整合包ToolStripMenuItem.Enabled = !installing;
             输出文件夹.Enabled = 选择文件夹.Enabled = 扫描文件夹.Enabled = !installing;
             GameVers.Enabled = GameVerPanel.Enabled = 刷新GameVer.Enabled = !installing;
@@ -31,11 +32,11 @@ namespace QuickMinecraftDownloader
             Cursor = installing ? Cursors.WaitCursor : Cursors.Default;
         }
 
-        public Form1() : this(null)
+        public Form1() : this(null, null)
         {
         }
 
-        internal Form1(InstallationRequest? installation)
+        internal Form1(InstallationRequest? installation, string? openedModpackPath = null)
         {
             InitializeComponent();
             string dbPath = Path.Combine(
@@ -46,6 +47,8 @@ namespace QuickMinecraftDownloader
                 _downloadSettings = downloads.Normalize();
             if (installation is not null)
                 Shown += async (_, _) => await ResumeInstallationAsync(installation);
+            else if (openedModpackPath is not null)
+                Shown += async (_, _) => await HandleOpenedModpackAsync(openedModpackPath);
         }
 
         private bool RestartForInstallationIfNeeded(InstallationRequest installation)
@@ -73,8 +76,7 @@ namespace QuickMinecraftDownloader
             // 恢复进程只执行一次；未成功提权时不反复弹出 UAC。
             if (!InstallationElevation.IsAdministrator())
             {
-                MessageBox.Show(this, "未获得管理员权限，请点击安装并在 Windows 提示中允许授权。",
-                    "无法恢复安装", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                RestartForInstallationIfNeeded(installation);
                 return;
             }
             var folders = 输出文件夹.Items.Cast<string>().ToList();
@@ -91,6 +93,50 @@ namespace QuickMinecraftDownloader
             {
                 await InstallGameAsync(installation);
             }
+        }
+
+        private async Task HandleOpenedModpackAsync(string modpackPath)
+        {
+            if (!File.Exists(modpackPath))
+            {
+                MessageBox.Show(this, "找不到要打开的 Modrinth 整合包文件。",
+                    "无法打开整合包", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string? selectedFolder = GetMostRecentInstallDirectory();
+            if (selectedFolder is null)
+            {
+                MessageBox.Show(this,
+                    "尚未找到最近使用的安装目录。请选择整合包要安装到的游戏目录。",
+                    "选择安装目录", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                using var dialog = new FolderBrowserDialog
+                {
+                    Description = "选择整合包安装目录",
+                    RootFolder = Environment.SpecialFolder.MyComputer,
+                    ShowNewFolderButton = true
+                };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                selectedFolder = dialog.SelectedPath;
+            }
+
+            输出文件夹.DataSource = null;
+            输出文件夹.Items.Clear();
+            输出文件夹.Items.Add(selectedFolder);
+            输出文件夹.SelectedIndex = 0;
+
+            var installation = new InstallationRequest(
+                selectedFolder, ModpackPath: modpackPath, Downloads: _downloadSettings);
+            if (RestartForInstallationIfNeeded(installation)) return;
+            await InstallModpackAsync(modpackPath, selectedFolder);
+        }
+
+        private string? GetMostRecentInstallDirectory()
+        {
+            return _db.Query(item => item.Name == "LastFolder")
+                .OrderByDescending(item => item.CreatedAt)
+                .Select(item => item.Value)
+                .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path));
         }
 
         private Image[] _frames = Array.Empty<Image>();
@@ -1220,6 +1266,42 @@ namespace QuickMinecraftDownloader
             }
         }
 
+        private void 打开方式管理ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (_installationInProgress) return;
+            try
+            {
+                FileAssociationStatus status = ModrinthFileAssociation.GetStatus();
+                FileAssociationSettings settings = FileAssociationSettingsStore.Load();
+                bool enabled = settings.AssociateModrinthPack ?? status.IsAssociated;
+                using var dialog = new FileAssociationDialog(enabled, status);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                if (dialog.AssociateModrinthPack)
+                {
+                    ModrinthFileAssociation.Associate(status.ExecutablePath);
+                    FileAssociationSettingsStore.Save(settings with { AssociateModrinthPack = true });
+                    MessageBox.Show(this,
+                        "已关联 .mrpack 文件。现在双击 Modrinth 整合包会使用 QMCD 打开，" +
+                        "并安装到最近使用的游戏目录。\n\n" +
+                        $"资源管理器中的“类型”显示为“{ModrinthFileAssociation.FriendlyTypeName}”。",
+                        "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    ModrinthFileAssociation.Dissociate();
+                    FileAssociationSettingsStore.Save(settings with { AssociateModrinthPack = false });
+                    MessageBox.Show(this, "已取消 .mrpack 文件关联。",
+                        "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "修改文件关联失败：\n" + ex.Message,
+                    "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void CurseForgeApiKeyToolStripMenuItem_Click(object sender, EventArgs e)
         {
             string currentKey;
@@ -1293,8 +1375,8 @@ namespace QuickMinecraftDownloader
             if (_installationInProgress) return;
             using (OpenFileDialog ofd = new OpenFileDialog())
             {
-                ofd.Filter = "Minecraft 整合包 (*.mrpack;*.zip)|*.mrpack;*.zip|所有文件 (*.*)|*.*";
-                ofd.Title = "请选择整合包文件";
+                ofd.Filter = "Minecraft 整合包/懒人包 (*.mrpack;*.zip)|*.mrpack;*.zip|所有文件 (*.*)|*.*";
+                ofd.Title = "请选择整合包、懒人包或嵌套包文件";
 
                 if (ofd.ShowDialog() != DialogResult.OK) return;
 
@@ -1382,12 +1464,24 @@ namespace QuickMinecraftDownloader
                 安装进度.Value = 100;
                 AppendLogMessage($"安装完成：{result.Name} {result.Version}\n游戏目录：{result.GameDirectory}");
                 SaveLastFolder();
-                MessageBox.Show($"整合包 {result.Name} {result.Version} 安装成功！\n" +
-                    $"Minecraft {result.MinecraftVersion}" +
-                    (result.LoaderName.Length > 0 ? $" + {result.LoaderName} {result.LoaderVersion}" : "") +
-                    $"\n已处理 {result.FileCount} 个客户端文件。\n游戏目录：{result.GameDirectory}\n" +
-                    $"请在启动器选择版本 {result.VersionId}，运行目录使用上面的游戏目录。",
-                    "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (result.Kind == "lazy")
+                {
+                    MessageBox.Show($"懒人包 {result.Name} 安装成功！\n" +
+                        $"已安装游戏版本：{result.VersionId}\n" +
+                        $"游戏目录：{result.GameDirectory}\n" +
+                        $"已解压 {result.FileCount} 个文件（保留了你现有的启动器配置）。\n" +
+                        "请在启动器中选择上述版本，并将游戏目录指向该目录。",
+                        "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    MessageBox.Show($"整合包 {result.Name} {result.Version} 安装成功！\n" +
+                        $"Minecraft {result.MinecraftVersion}" +
+                        (result.LoaderName.Length > 0 ? $" + {result.LoaderName} {result.LoaderVersion}" : "") +
+                        $"\n已处理 {result.FileCount} 个客户端文件。\n游戏目录：{result.GameDirectory}\n" +
+                        $"请在启动器选择版本 {result.VersionId}，运行目录使用上面的游戏目录。",
+                        "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             }
             catch (Exception ex)
             {

@@ -33,6 +33,8 @@ internal static partial class Program
         ("pack cancellation stops active streams without publishing", CancelParallelPackAsync),
         ("parallel CurseForge metadata rejects conflicting target paths", ParallelCurseForgeConflictAsync),
         ("download settings persist, normalize and tolerate corrupt JSON", DownloadSettingsPersistenceAsync),
+        ("file association settings persist and tolerate corrupt JSON", FileAssociationSettingsAsync),
+        ("file association builds open command, icon value and friendly type", FileAssociationCommandLineAsync),
         ("invalid manifest, loaders, paths and conflicts reject before callback", RejectInvalidPacksAsync),
         ("missing or mismatched installed loader cannot publish profile", RejectBadInstallerAsync),
         ("lightweight loader endpoint metadata and Forge artifact normalization", LightweightLoaderAsync),
@@ -44,6 +46,14 @@ internal static partial class Program
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
         ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync),
         ("game directory layout recognizes XFMCL-style roots", GameDirectoryLayoutAsync)
+        ("lazy pack installs its bundled .minecraft into the target directory", LazyPackInstallAsync),
+        ("lazy pack keeps existing launcher profiles", LazyPackPreservesLauncherProfilesAsync),
+        ("lazy pack with versions at archive root is recognized", LazyPackRootLayoutAsync),
+        ("unrecognizable ZIP is rejected with a clear error", LazyPackRejectsInvalidAsync),
+        ("nested mrpack inside ZIP uses the Modrinth installer", NestedMrpackAsync),
+        ("nested CurseForge ZIP inside ZIP uses the CurseForge installer", NestedCurseForgeAsync),
+        ("nested lazy pack inside ZIP uses the lazy installer", NestedLazyPackAsync),
+        ("nested packs prefer the shallowest candidate", NestedPrefersShallowestAsync)
     };
 
     public static async Task<int> Main()

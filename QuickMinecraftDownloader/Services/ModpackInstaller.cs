@@ -1,13 +1,23 @@
 using System;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace QuickMinecraftDownloader.Services
 {
     public static class ModpackInstaller
     {
+        private const int MaxNestingDepth = 3;
+        private const long MaxNestedPackBytes = 16L * 1024 * 1024 * 1024; // 单个嵌套包上限 16 GB
+        private const int MaxNestedCandidates = 64;
+
+        private sealed record NestedCandidate(ZipArchiveEntry Entry, string Kind, int Depth);
+
         /// <summary>
         /// 安装整合包的总入口。
+        /// 支持：Modrinth .mrpack、CurseForge ZIP（根目录 manifest.json）、
+        /// 懒人包（含 .minecraft 的 ZIP）、以及内嵌上述包的嵌套 ZIP。
         /// </summary>
         /// <param name="modpackFilePath">整合包文件路径（如 .mrpack）</param>
         /// <param name="mcDir">目标 .minecraft 目录</param>
@@ -22,7 +32,8 @@ namespace QuickMinecraftDownloader.Services
             HttpClient? httpClient = null,
             string? curseForgeApiKey = null,
             DownloadSettings? downloadSettings = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            int nestingDepth = 0)
         {
             if (!File.Exists(modpackFilePath))
                 throw new FileNotFoundException("找不到整合包文件", modpackFilePath);
@@ -37,12 +48,180 @@ namespace QuickMinecraftDownloader.Services
                         downloadSettings, cancellationToken);
 
                 case ".zip":
-                    return await CurseForgePackInstaller.InstallAsync(
-                        modpackFilePath, mcDir, curseForgeApiKey ?? "", reportProgress,
-                        installGameAndLoader, reportFileProgress, httpClient, downloadSettings, cancellationToken);
+                    return await InstallZipAsync(
+                        modpackFilePath, mcDir, reportProgress, installGameAndLoader, reportFileProgress,
+                        httpClient, curseForgeApiKey, downloadSettings, cancellationToken, nestingDepth);
 
                 default:
                     throw new NotSupportedException($"暂不支持该整合包格式：{extension}");
+            }
+        }
+
+        /// <summary>识别 ZIP 的真实类型（CurseForge / Modrinth / 懒人包 / 嵌套包）并分发安装。</summary>
+        private static async Task<ModpackInstallResult> InstallZipAsync(
+            string zipPath, string mcDir, Action<int, string> reportProgress,
+            Func<string, string, string, Action<int, string>, Task> installGameAndLoader,
+            Action<DownloadProgressInfo>? reportFileProgress, HttpClient? httpClient,
+            string? curseForgeApiKey, DownloadSettings? downloadSettings,
+            CancellationToken cancellationToken, int nestingDepth)
+        {
+            ZipArchive archive;
+            try
+            {
+                archive = ZipFile.OpenRead(zipPath);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException("无法打开 ZIP 文件，文件可能已损坏或不是有效的 ZIP 压缩包。", ex);
+            }
+
+            using (archive)
+            {
+                if (HasRootFile(archive, "manifest.json"))
+                {
+                    return await CurseForgePackInstaller.InstallAsync(
+                        zipPath, mcDir, curseForgeApiKey ?? "", reportProgress,
+                        installGameAndLoader, reportFileProgress, httpClient, downloadSettings, cancellationToken);
+                }
+
+                if (HasRootFile(archive, "modrinth.index.json"))
+                {
+                    return await ModrinthPackInstaller.InstallAsync(
+                        zipPath, mcDir, reportProgress, installGameAndLoader, reportFileProgress, httpClient,
+                        downloadSettings, cancellationToken);
+                }
+
+                if (LazyPackInstaller.Detect(archive) is not null)
+                {
+                    reportProgress(0, "识别为懒人包（内置 .minecraft 游戏目录），开始安装...");
+                    return await LazyPackInstaller.InstallAsync(zipPath, mcDir, reportProgress, cancellationToken);
+                }
+
+                NestedCandidate? nested = FindNestedPack(archive);
+                if (nested is not null)
+                {
+                    return await InstallNestedAsync(nested, zipPath, mcDir, reportProgress,
+                        installGameAndLoader, reportFileProgress, httpClient, curseForgeApiKey,
+                        downloadSettings, cancellationToken, nestingDepth);
+                }
+
+                throw new InvalidDataException(
+                    "无法识别该 ZIP：它既不是 CurseForge 整合包（缺少根目录 manifest.json），" +
+                    "也不是 Modrinth 整合包（缺少根目录 modrinth.index.json），" +
+                    "也不是包含 .minecraft 游戏目录的懒人包，且其中未找到可安装的 .mrpack / CurseForge ZIP 嵌套包。");
+            }
+        }
+
+        private static bool HasRootFile(ZipArchive archive, string fileName) =>
+            archive.Entries.Any(e =>
+                string.Equals(e.FullName.Replace('\\', '/'), fileName, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>在 ZIP 中查找作为整合包的内嵌文件（.mrpack，或内容像 CurseForge/Modrinth/懒人包 的 .zip）。</summary>
+        private static NestedCandidate? FindNestedPack(ZipArchive archive)
+        {
+            var candidates = new List<NestedCandidate>();
+            int sniffed = 0;
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string name = entry.FullName.Replace('\\', '/');
+                if (name.EndsWith('/')) continue;
+                string lower = name.ToLowerInvariant();
+                int depth = name.Count(c => c == '/');
+
+                if (lower.EndsWith(".mrpack", StringComparison.Ordinal))
+                {
+                    if (entry.Length <= MaxNestedPackBytes)
+                        candidates.Add(new NestedCandidate(entry, "mrpack", depth));
+                }
+                else if (lower.EndsWith(".zip", StringComparison.Ordinal) && entry.Length <= MaxNestedPackBytes)
+                {
+                    if (++sniffed > MaxNestedCandidates) break;
+                    string? kind = SniffNestedZip(entry);
+                    if (kind is not null)
+                        candidates.Add(new NestedCandidate(entry, kind, depth));
+                }
+            }
+
+            return candidates
+                .OrderBy(c => c.Depth)
+                .ThenBy(c => c.Entry.FullName.Length)
+                .FirstOrDefault();
+        }
+
+        /// <summary>打开内嵌 ZIP 判断其是否为可安装的包，返回类型标识；无法识别时返回 null。</summary>
+        private static string? SniffNestedZip(ZipArchiveEntry entry)
+        {
+            try
+            {
+                using Stream stream = entry.Open();
+                using var inner = new ZipArchive(stream, ZipArchiveMode.Read);
+                if (HasRootFile(inner, "manifest.json")) return "curseforge";
+                if (HasRootFile(inner, "modrinth.index.json")) return "mrpack";
+                if (LazyPackInstaller.Detect(inner) is not null) return "lazy";
+                return null;
+            }
+            catch (Exception)
+            {
+                // 内嵌 ZIP 损坏或无法解析时视为普通文件，不作为整合包处理。
+                return null;
+            }
+        }
+
+        private static async Task<ModpackInstallResult> InstallNestedAsync(
+            NestedCandidate candidate, string outerZipPath, string mcDir,
+            Action<int, string> reportProgress,
+            Func<string, string, string, Action<int, string>, Task> installGameAndLoader,
+            Action<DownloadProgressInfo>? reportFileProgress, HttpClient? httpClient,
+            string? curseForgeApiKey, DownloadSettings? downloadSettings,
+            CancellationToken cancellationToken, int nestingDepth)
+        {
+            if (nestingDepth >= MaxNestingDepth)
+                throw new InvalidDataException($"嵌套层级过多（超过 {MaxNestingDepth} 层），已停止安装。");
+
+            string innerName = Path.GetFileName(candidate.Entry.FullName.Replace('\\', '/'));
+            if (string.IsNullOrWhiteSpace(innerName))
+                innerName = candidate.Kind == "mrpack" ? "nested.mrpack" : "nested.zip";
+            innerName = string.Concat(innerName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            if (!innerName.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase) &&
+                !innerName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                innerName += candidate.Kind == "mrpack" ? ".mrpack" : ".zip";
+            }
+
+            string kindLabel = candidate.Kind switch
+            {
+                "mrpack" => "Modrinth 整合包",
+                "curseforge" => "CurseForge 整合包",
+                _ => "懒人包"
+            };
+            string outerName = Path.GetFileName(outerZipPath);
+            string tempDir = Path.Combine(Path.GetTempPath(), "qmcd-nested-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string tempPath = Path.Combine(tempDir, innerName);
+            try
+            {
+                reportProgress(1, $"检测到嵌套{kindLabel}：{innerName}（位于 {outerName}），正在解压...");
+                await using (Stream source = candidate.Entry.Open())
+                await using (var destination = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    await source.CopyToAsync(destination, cancellationToken);
+                }
+                reportProgress(3, $"嵌套{kindLabel}解压完成，开始安装...");
+
+                return await InstallAsync(tempPath, mcDir, reportProgress, installGameAndLoader,
+                    reportFileProgress, httpClient, curseForgeApiKey, downloadSettings,
+                    cancellationToken, nestingDepth + 1);
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"无法清理嵌套包暂存目录 {tempDir}: {ex.Message}");
+                }
             }
         }
     }
