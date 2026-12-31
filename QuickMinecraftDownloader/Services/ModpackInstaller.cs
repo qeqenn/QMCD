@@ -97,13 +97,19 @@ namespace QuickMinecraftDownloader.Services
                     return await LazyPackInstaller.InstallAsync(zipPath, mcDir, reportProgress, cancellationToken);
                 }
 
-                NestedCandidate? nested = FindNestedPack(archive);
+                int remainingCandidates = MaxNestedCandidates;
+                bool depthLimitReached = false;
+                NestedCandidate? nested = FindNestedPack(archive, nestingDepth,
+                    ref remainingCandidates, ref depthLimitReached);
                 if (nested is not null)
                 {
                     return await InstallNestedAsync(nested, zipPath, mcDir, reportProgress,
                         installGameAndLoader, reportFileProgress, httpClient, curseForgeApiKey,
                         downloadSettings, cancellationToken, nestingDepth);
                 }
+
+                if (depthLimitReached)
+                    throw new InvalidDataException($"嵌套层级过多（超过 {MaxNestingDepth} 层），已停止安装。");
 
                 throw new InvalidDataException(
                     "无法识别该 ZIP：它既不是 CurseForge 整合包（缺少根目录 manifest.json），" +
@@ -117,26 +123,36 @@ namespace QuickMinecraftDownloader.Services
                 string.Equals(e.FullName.Replace('\\', '/'), fileName, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>在 ZIP 中查找作为整合包的内嵌文件（.mrpack，或内容像 CurseForge/Modrinth/懒人包 的 .zip）。</summary>
-        private static NestedCandidate? FindNestedPack(ZipArchive archive)
+        private static NestedCandidate? FindNestedPack(ZipArchive archive, int nestingDepth,
+            ref int remainingCandidates, ref bool depthLimitReached)
         {
             var candidates = new List<NestedCandidate>();
-            int sniffed = 0;
             foreach (ZipArchiveEntry entry in archive.Entries)
             {
                 string name = entry.FullName.Replace('\\', '/');
                 if (name.EndsWith('/')) continue;
                 string lower = name.ToLowerInvariant();
                 int depth = name.Count(c => c == '/');
-
-                if (lower.EndsWith(".mrpack", StringComparison.Ordinal))
+                bool isMrpack = lower.EndsWith(".mrpack", StringComparison.Ordinal);
+                bool isZip = lower.EndsWith(".zip", StringComparison.Ordinal);
+                if ((!isMrpack && !isZip) || entry.Length > MaxNestedPackBytes) continue;
+                if (nestingDepth >= MaxNestingDepth)
                 {
-                    if (entry.Length <= MaxNestedPackBytes)
-                        candidates.Add(new NestedCandidate(entry, "mrpack", depth));
+                    depthLimitReached = true;
+                    continue;
                 }
-                else if (lower.EndsWith(".zip", StringComparison.Ordinal) && entry.Length <= MaxNestedPackBytes)
+
+                if (isMrpack)
                 {
-                    if (++sniffed > MaxNestedCandidates) break;
-                    string? kind = SniffNestedZip(entry);
+                    candidates.Add(new NestedCandidate(entry, "mrpack", depth));
+                }
+                else
+                {
+                    // 整次识别共享候选预算，避免多层容器将探测次数成倍放大。
+                    if (remainingCandidates <= 0) break;
+                    remainingCandidates--;
+                    string? kind = SniffNestedZip(entry, nestingDepth + 1,
+                        ref remainingCandidates, ref depthLimitReached);
                     if (kind is not null)
                         candidates.Add(new NestedCandidate(entry, kind, depth));
                 }
@@ -149,7 +165,8 @@ namespace QuickMinecraftDownloader.Services
         }
 
         /// <summary>打开内嵌 ZIP 判断其是否为可安装的包，返回类型标识；无法识别时返回 null。</summary>
-        private static string? SniffNestedZip(ZipArchiveEntry entry)
+        private static string? SniffNestedZip(ZipArchiveEntry entry, int nestingDepth,
+            ref int remainingCandidates, ref bool depthLimitReached)
         {
             try
             {
@@ -158,7 +175,8 @@ namespace QuickMinecraftDownloader.Services
                 if (HasRootFile(inner, "manifest.json")) return "curseforge";
                 if (HasRootFile(inner, "modrinth.index.json")) return "mrpack";
                 if (LazyPackInstaller.Detect(inner) is not null) return "lazy";
-                return null;
+                return FindNestedPack(inner, nestingDepth, ref remainingCandidates, ref depthLimitReached)
+                    is not null ? "nested" : null;
             }
             catch (Exception)
             {
@@ -192,6 +210,7 @@ namespace QuickMinecraftDownloader.Services
             {
                 "mrpack" => "Modrinth 整合包",
                 "curseforge" => "CurseForge 整合包",
+                "nested" => "ZIP 整合包容器",
                 _ => "懒人包"
             };
             string outerName = Path.GetFileName(outerZipPath);

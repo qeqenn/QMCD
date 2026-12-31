@@ -198,6 +198,166 @@ internal static partial class Program
         Assert.Equal("Shallow", result.Name, "应优先安装层级更浅的嵌套包");
     }
 
+    private static async Task LazyPackPathConflictsAsync()
+    {
+        using var work = TestWork.Create();
+        int testCase = 0;
+        foreach (string parent in new[] { "a", "A", "a/b" })
+        foreach (bool reverse in new[] { false, true })
+        {
+            string id = (++testCase).ToString();
+            string zip = work.Path("conflict-" + id + ".zip");
+            string mcDir = work.Path("mc-" + id);
+            Directory.CreateDirectory(mcDir);
+            string options = Path.Combine(mcDir, "options.txt");
+            await File.WriteAllTextAsync(options, "original");
+            string child = parent.Contains('/') ? "a/b/c.txt" : "a/b.txt";
+            var paths = reverse ? new[] { child, parent } : new[] { parent, child };
+            using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+            {
+                await AddEntry(archive, ".minecraft/versions/1.20.1/1.20.1.json",
+                    Encoding.UTF8.GetBytes("{\"id\":\"1.20.1\",\"libraries\":[]}"));
+                await AddEntry(archive, ".minecraft/versions/1.20.1/1.20.1.jar", Encoding.UTF8.GetBytes("jar"));
+                await AddEntry(archive, ".minecraft/options.txt", Encoding.UTF8.GetBytes("replacement"));
+                foreach (string path in paths)
+                    await AddEntry(archive, ".minecraft/" + path, Encoding.UTF8.GetBytes("conflict"));
+            }
+            await Assert.ThrowsAsync<InvalidDataException>(() => ModpackInstaller.InstallAsync(
+                zip, mcDir, (_, _) => { }, (_, _, _, _) => throw new Exception("不应触发游戏安装")),
+                "包内父子路径冲突必须在写入前拒绝");
+            Assert.Equal("original", await File.ReadAllTextAsync(options));
+            Assert.False(Directory.Exists(Path.Combine(mcDir, "a")));
+            Assert.False(File.Exists(Path.Combine(mcDir, "a")));
+            Assert.False(Directory.Exists(Path.Combine(mcDir, "versions")));
+            Assert.Equal(1, Directory.EnumerateFileSystemEntries(mcDir).Count(), "拒绝后应只留下用户原有文件");
+        }
+    }
+
+    private static async Task LazyPackOverwritesFilesAsync()
+    {
+        using var work = TestWork.Create();
+        string zip = work.Path("overwrite.zip");
+        await CreateLazyPackAsync(zip, ".minecraft", "1.20.1");
+        string mcDir = work.Path("mc");
+        Directory.CreateDirectory(Path.Combine(mcDir, "config"));
+        await File.WriteAllTextAsync(Path.Combine(mcDir, "config", "demo.txt"), "original");
+        await ModpackInstaller.InstallAsync(zip, mcDir, (_, _) => { }, (_, _, _, _) => Task.CompletedTask);
+        Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(mcDir, "config", "demo.txt")));
+    }
+
+    private static async Task MultiLayerNestedPacksAsync()
+    {
+        using var work = TestWork.Create();
+        using var http = new HttpClient(new FakeHttpMessageHandler());
+        foreach (string kind in new[] { "mrpack", "modrinth-zip", "curseforge", "lazy" })
+        foreach (int wrappers in new[] { 2, 3 })
+        {
+            string suffix = kind + "-" + wrappers;
+            string inner = work.Path("pack-" + suffix + (kind == "mrpack" ? ".mrpack" : ".zip"));
+            if (kind == "lazy")
+                await CreateLazyPackAsync(inner, ".minecraft", "1.20.1");
+            else if (kind == "curseforge")
+                await CreateCurseForgePackAsync(inner, suffix, "1", "1.20.1", "", Array.Empty<(long, long, bool)>(),
+                    new Dictionary<string, byte[]> { ["config/nested.txt"] = Encoding.UTF8.GetBytes(suffix) });
+            else
+                await CreatePackAsync(inner, suffix, "1", "1.20.1", "", "", Array.Empty<PackFile>(),
+                    new Dictionary<string, byte[]> { ["overrides/config/nested.txt"] = Encoding.UTF8.GetBytes(suffix) });
+            for (int layer = 0; layer < wrappers; layer++)
+            {
+                string outer = work.Path($"wrapper-{suffix}-{layer}.zip");
+                await CreateOuterZipAsync(outer, ("packs/" + Path.GetFileName(inner), await File.ReadAllBytesAsync(inner)));
+                inner = outer;
+            }
+            string mcDir = work.Path("mc-" + suffix);
+            int calls = 0;
+            var messages = new List<string>();
+            var result = await ModpackInstaller.InstallAsync(inner, mcDir, (_, msg) => messages.Add(msg),
+                (mc, loader, version, _) =>
+                {
+                    calls++;
+                    WriteInstalled(mcDir, mc, loader, version);
+                    return Task.CompletedTask;
+                }, httpClient: http, curseForgeApiKey: "test-key");
+            Assert.Equal(kind == "lazy" ? 0 : 1, calls);
+            Assert.Equal(wrappers, messages.Count(m => m.Contains("检测到嵌套")));
+            if (kind == "lazy")
+                Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "config", "demo.txt")));
+            else
+                Assert.Equal(suffix, await File.ReadAllTextAsync(Path.Combine(result.GameDirectory, "config", "nested.txt")));
+        }
+    }
+
+    private static async Task NestedDepthLimitAsync()
+    {
+        using var work = TestWork.Create();
+        foreach (string kind in new[] { "lazy", "mrpack" })
+        {
+            string inner = work.Path("inner." + (kind == "lazy" ? "zip" : "mrpack"));
+            if (kind == "lazy") await CreateLazyPackAsync(inner, ".minecraft", "1.20.1");
+            else await CreatePackAsync(inner, "Too deep", "1", "1.20.1", "", "", Array.Empty<PackFile>());
+            for (int layer = 0; layer < 4; layer++)
+            {
+                string outer = work.Path($"too-deep-{kind}-{layer}.zip");
+                await CreateOuterZipAsync(outer, (Path.GetFileName(inner), await File.ReadAllBytesAsync(inner)));
+                inner = outer;
+            }
+            string mcDir = work.Path("mc-" + kind);
+            try
+            {
+                await ModpackInstaller.InstallAsync(inner, mcDir, (_, _) => { },
+                    (_, _, _, _) => throw new Exception("超限时不应调用安装器"));
+                throw new Exception("四层包装必须被拒绝");
+            }
+            catch (InvalidDataException ex)
+            {
+                Assert.True(ex.Message.Contains("超过 3 层"), "超限应给出明确错误");
+            }
+            Assert.False(Directory.Exists(mcDir), "识别超限不应创建游戏目录");
+        }
+    }
+
+    private static async Task NestedInvalidArchivesAsync()
+    {
+        using var work = TestWork.Create();
+        string ordinary = work.Path("ordinary.zip");
+        await CreateOuterZipAsync(ordinary, ("readme.txt", Encoding.UTF8.GetBytes("ordinary")));
+        string outer = work.Path("invalid.zip");
+        await CreateOuterZipAsync(outer, ("broken.zip", Encoding.UTF8.GetBytes("not a ZIP")),
+            ("ordinary.zip", await File.ReadAllBytesAsync(ordinary)));
+        string wrapped = work.Path("wrapped.zip");
+        await CreateOuterZipAsync(wrapped, ("middle.zip", await File.ReadAllBytesAsync(outer)));
+        string mcDir = work.Path("mc");
+        await Assert.ThrowsAsync<InvalidDataException>(() => ModpackInstaller.InstallAsync(wrapped, mcDir,
+            (_, _) => { }, (_, _, _, _) => throw new Exception("普通 ZIP 不应进入安装流程")), "损坏和普通 ZIP 必须被拒绝");
+        Assert.False(Directory.Exists(mcDir));
+    }
+
+    private static async Task NestedCandidateLimitAsync()
+    {
+        using var work = TestWork.Create();
+        string pack = work.Path("pack.zip");
+        await CreateLazyPackAsync(pack, ".minecraft", "1.20.1");
+        byte[] content = await File.ReadAllBytesAsync(pack);
+        foreach (int position in new[] { 64, 65 })
+        {
+            string outer = work.Path($"candidates-{position}.zip");
+            var entries = Enumerable.Range(1, position - 1)
+                .Select(i => ($"broken-{i}.zip", Encoding.UTF8.GetBytes("broken")))
+                .Append(("pack.zip", content)).ToArray();
+            await CreateOuterZipAsync(outer, entries);
+            string mcDir = work.Path("mc-" + position);
+            if (position == 64)
+                Assert.Equal("lazy", (await ModpackInstaller.InstallAsync(outer, mcDir, (_, _) => { },
+                    (_, _, _, _) => Task.CompletedTask)).Kind);
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(() => ModpackInstaller.InstallAsync(outer, mcDir,
+                    (_, _) => { }, (_, _, _, _) => throw new Exception("不应安装超出候选上限的包")), "仅应检查最多 64 个 ZIP 候选");
+                Assert.False(Directory.Exists(mcDir));
+            }
+        }
+    }
+
     private static async Task CreateLazyPackAsync(string path, string root, string versionId,
         bool includeLauncherProfiles = false)
     {

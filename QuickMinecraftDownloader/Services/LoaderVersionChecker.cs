@@ -319,22 +319,32 @@ namespace QuickMinecraftDownloader.Services
                 var installer = new OptifineInstaller(new HttpClient());
                 var allVersions = await installer.GetOptifineVersionsAsync();
 
-                // 过滤出属于当前 Minecraft 版本的 OptiFine
-                // 注意：库里的 Version 字符串可能不包含 "OptiFine_" 前缀，具体看库返回什么
-                // 通常是 "1.20.4_HD_U_I7" 或者 "preview_1.20.4_HD_U_I7"
-                var matched = allVersions
-                    .Where(v => v.Version.Contains(mcVersion, StringComparison.OrdinalIgnoreCase))
-                    .Select(v => v.Version)
-                    .OrderByDescending(v => v)
-                    .ToList();
-
-                return matched;
+                return FilterOptifineVersions(allVersions, mcVersion);
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[Optifine] 查询失败: {ex.Message}");
                 return new List<string>();
             }
+        }
+
+        // 使用库模型的游戏版本字段，避免显示名称中的前缀和预览版后缀影响匹配。
+        internal static List<string> FilterOptifineVersions(IEnumerable<OptifineVersion> versions, string mcVersion) =>
+            versions.Where(v => string.Equals(v.MinecraftVersion, mcVersion, StringComparison.OrdinalIgnoreCase))
+                .Select(v => v.Version)
+                .OrderByDescending(v => v)
+                .ToList();
+
+        internal static OptifineVersion SelectOptifineVersion(
+            IEnumerable<OptifineVersion> versions, string mcVersion, string optifineVersion)
+        {
+            var selected = versions.FirstOrDefault(v =>
+                string.Equals(v.Version, optifineVersion, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"在 OptiFine 库中未找到版本: {optifineVersion}");
+            if (!string.Equals(selected.MinecraftVersion, mcVersion, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"OptiFine 版本 {optifineVersion} 适用于 Minecraft {selected.MinecraftVersion}，与请求的 Minecraft {mcVersion} 不匹配。");
+            return selected;
         }
     }
 }

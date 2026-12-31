@@ -29,7 +29,7 @@ namespace QuickMinecraftDownloader
             输出文件夹.Enabled = 选择文件夹.Enabled = 扫描文件夹.Enabled = !installing;
             GameVers.Enabled = GameVerPanel.Enabled = 刷新GameVer.Enabled = !installing;
             ModLoaderPanel.Enabled = !installing;
-            加载器版本.Enabled = !installing && !无加载器.Checked;
+            UpdateLoaderVersionState();
             Cursor = installing ? Cursors.WaitCursor : Cursors.Default;
         }
 
@@ -966,16 +966,7 @@ namespace QuickMinecraftDownloader
                 var installer = new OptifineInstaller(new HttpClient());
                 var allVersions = await installer.GetOptifineVersionsAsync();
 
-                var selected = allVersions.FirstOrDefault(v =>
-                    v.Version.Equals(optifineVersion, StringComparison.OrdinalIgnoreCase));
-
-                if (selected == null)
-                {
-                    // ... (之前的模糊匹配逻辑) ...
-                }
-
-                if (selected == null)
-                    throw new Exception($"在 OptiFine 库中未找到版本: {optifineVersion}");
+                var selected = LoaderVersionChecker.SelectOptifineVersion(allVersions, mcVersion, optifineVersion);
 
                 System.Diagnostics.Debug.WriteLine($"[Optifine] 准备安装: {selected.Version}");
 
@@ -1142,7 +1133,7 @@ namespace QuickMinecraftDownloader
             }
             finally
             {
-                if (!token.IsCancellationRequested)
+                if (!token.IsCancellationRequested && !_installationInProgress)
                 {
                     安装进度.Style = ProgressBarStyle.Blocks;
                     安装进度.Value = 0;
@@ -1155,6 +1146,7 @@ namespace QuickMinecraftDownloader
         /// <summary>根据当前选中的加载器 RadioButton，填充“加载器版本”下拉框</summary>
         private void FillLoaderVersions()
         {
+            加载器版本.Enabled = false;
             加载器版本.DataSource = null;
             加载器版本.Items.Clear();
 
@@ -1176,10 +1168,20 @@ namespace QuickMinecraftDownloader
 
             加载器版本.DropDownStyle = ComboBoxStyle.DropDownList;
             加载器版本.SelectedIndex = 0;   // 默认选最新
+            UpdateLoaderVersionState();
+        }
+
+        private void UpdateLoaderVersionState()
+        {
+            string? key = 无加载器.Checked ? null : GetSelectedLoaderName();
+            加载器版本.Enabled = !_installationInProgress && key is not null &&
+                _loaderVersionsCache.TryGetValue(key, out var versions) && versions.Count > 0 &&
+                加载器版本.Items.Cast<string>().Any(versions.Contains);
         }
 
         private void ResetLoaderRadios()
         {
+            _loaderVersionsCache.Clear();
             Forge.Enabled = false;
             NeoForge.Enabled = false;
             Fabric.Enabled = false;
@@ -1192,6 +1194,7 @@ namespace QuickMinecraftDownloader
 
             无加载器.Checked = true;   // 默认选中无加载器
             无加载器.Enabled = true;
+            FillLoaderVersions();
         }
 
         private void Forge_CheckedChanged(object sender, EventArgs e)

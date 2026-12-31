@@ -145,6 +145,17 @@ public static class LazyPackInstaller
         if (work.Count == 0)
             throw new InvalidDataException("懒人包中没有可安装的文件。");
 
+        foreach (string relative in seen)
+        {
+            int separator = relative.LastIndexOf('/');
+            while (separator >= 0)
+            {
+                if (seen.Contains(relative[..separator]))
+                    throw new InvalidDataException($"懒人包文件与目录路径冲突：{relative}");
+                separator = relative.LastIndexOf('/', separator - 1);
+            }
+        }
+
         // 第二遍：逐个解压。覆盖同名文件（懒人包本就是整体替换），
         // 但 launcher_profiles*.json 保留用户现有配置，不覆盖。
         int done = 0, overwritten = 0, skippedLauncherProfiles = 0;

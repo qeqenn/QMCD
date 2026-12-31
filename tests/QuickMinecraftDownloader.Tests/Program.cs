@@ -44,6 +44,8 @@ internal static partial class Program
         ("Fabric Forge NeoForge Quilt exact loader coordinates", LoaderCoordinateMatrixAsync),
         ("NeoForge version prefix supports versions without a patch number", NeoForgePrefixAsync),
         ("NeoForge legacy 1.20.1 versions and numeric ordering", NeoForgeVersionOrderingAsync),
+        ("OptiFine filters exact Minecraft versions and validates installation selection", OptifineVersionMatchingAsync),
+        ("loader dropdown recovers after installation and stays disabled while installing", LoaderDropdownStateAsync),
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
         ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync),
@@ -51,11 +53,17 @@ internal static partial class Program
         ("lazy pack installs its bundled .minecraft into the target directory", LazyPackInstallAsync),
         ("lazy pack keeps existing launcher profiles", LazyPackPreservesLauncherProfilesAsync),
         ("lazy pack with versions at archive root is recognized", LazyPackRootLayoutAsync),
+        ("lazy pack rejects file-directory conflicts before overwriting user files", LazyPackPathConflictsAsync),
+        ("lazy pack can overwrite existing ordinary files", LazyPackOverwritesFilesAsync),
         ("unrecognizable ZIP is rejected with a clear error", LazyPackRejectsInvalidAsync),
         ("nested mrpack inside ZIP uses the Modrinth installer", NestedMrpackAsync),
         ("nested CurseForge ZIP inside ZIP uses the CurseForge installer", NestedCurseForgeAsync),
         ("nested lazy pack inside ZIP uses the lazy installer", NestedLazyPackAsync),
-        ("nested packs prefer the shallowest candidate", NestedPrefersShallowestAsync)
+        ("nested packs prefer the shallowest candidate", NestedPrefersShallowestAsync),
+        ("nested pack formats install through two and three ZIP wrappers", MultiLayerNestedPacksAsync),
+        ("nested packs stop at the depth limit before installation", NestedDepthLimitAsync),
+        ("nested corrupt and ordinary ZIP files are rejected", NestedInvalidArchivesAsync),
+        ("nested ZIP recognition honors its candidate limit", NestedCandidateLimitAsync)
     };
 
     public static async Task<int> Main()
