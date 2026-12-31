@@ -52,6 +52,21 @@ public sealed record InstallationRequest(
             Downloads.ConcurrentFiles.ToString(CultureInfo.InvariantCulture)];
     }
 
+    /// <summary>打开方式和右键菜单共用单文件启动入口。</summary>
+    public static string? ParseOpenedModpackPath(IReadOnlyList<string> args)
+    {
+        if (args.Count != 1) return null;
+        string extension = Path.GetExtension(args[0]);
+        if (!extension.Equals(".mrpack", StringComparison.OrdinalIgnoreCase) &&
+            !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string path = Path.GetFullPath(args[0]);
+        if (!File.Exists(path))
+            throw new ArgumentException("找不到要打开的整合包文件。", nameof(args));
+        return path;
+    }
+
     public static InstallationRequest? ParseArguments(IReadOnlyList<string> args)
     {
         if (args.Count == 0) return null;

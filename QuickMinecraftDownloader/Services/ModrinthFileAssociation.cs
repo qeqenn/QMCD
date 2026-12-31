@@ -175,7 +175,7 @@ public static class ModrinthFileAssociation
         return registered?.GetValue(RegisteredApplicationName) as string;
     }
 
-    private static void NotifyShell()
+    internal static void NotifyShell()
     {
         try
         {
@@ -189,20 +189,33 @@ public static class ModrinthFileAssociation
     private static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
 }
 
-/// <summary>应用启动时执行关联检查与修复。</summary>
+/// <summary>应用启动时执行文件关联和右键菜单的检查与修复。</summary>
 public static class FileAssociationStartup
 {
     public static bool EnsureConfiguredAssociation()
     {
         FileAssociationSettings settings = FileAssociationSettingsStore.Load();
-        if (settings.AssociateModrinthPack == false) return false;
+        bool associate = settings.AssociateModrinthPack != false;
+        bool mrpackMenu = settings.MrpackContextMenu != false;
+        bool zipMenu = settings.ZipContextMenu != false;
+        if (!associate && !mrpackMenu && !zipMenu) return false;
 
-        FileAssociationStatus status = ModrinthFileAssociation.GetStatus();
-        if (!status.IsAssociated)
-            ModrinthFileAssociation.Associate(status.ExecutablePath);
+        string executable = ModrinthFileAssociation.GetExecutablePath();
+        if (associate && !ModrinthFileAssociation.GetStatus(executable).IsAssociated)
+            ModrinthFileAssociation.Associate(executable);
+        if (mrpackMenu && !ModpackContextMenu.IsRegistered(".mrpack", executable))
+            ModpackContextMenu.SetEnabled(".mrpack", true, executable);
+        if (zipMenu && !ModpackContextMenu.IsRegistered(".zip", executable))
+            ModpackContextMenu.SetEnabled(".zip", true, executable);
 
-        if (settings.AssociateModrinthPack != true)
-            FileAssociationSettingsStore.Save(settings with { AssociateModrinthPack = true });
+        var configured = settings with
+        {
+            AssociateModrinthPack = associate,
+            MrpackContextMenu = mrpackMenu,
+            ZipContextMenu = zipMenu
+        };
+        if (configured != settings)
+            FileAssociationSettingsStore.Save(configured);
 
         return true;
     }

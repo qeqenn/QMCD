@@ -35,6 +35,8 @@ internal static partial class Program
         ("download settings persist, normalize and tolerate corrupt JSON", DownloadSettingsPersistenceAsync),
         ("file association settings persist and tolerate corrupt JSON", FileAssociationSettingsAsync),
         ("file association builds open command, icon value and friendly type", FileAssociationCommandLineAsync),
+        ("context menus register, repair and remove without changing file associations", ModpackContextMenuRegistrationAsync),
+        ("shell launch accepts mrpack and ZIP and preserves paths through elevation", OpenedModpackArgumentsAsync),
         ("invalid manifest, loaders, paths and conflicts reject before callback", RejectInvalidPacksAsync),
         ("missing or mismatched installed loader cannot publish profile", RejectBadInstallerAsync),
         ("lightweight loader endpoint metadata and Forge artifact normalization", LightweightLoaderAsync),
@@ -45,7 +47,7 @@ internal static partial class Program
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
         ("unwritable temp falls back to game directory and cleans up on success and failure", StagingFallbackAsync),
-        ("game directory layout recognizes XFMCL-style roots", GameDirectoryLayoutAsync)
+        ("game directory layout recognizes XFMCL-style roots", GameDirectoryLayoutAsync),
         ("lazy pack installs its bundled .minecraft into the target directory", LazyPackInstallAsync),
         ("lazy pack keeps existing launcher profiles", LazyPackPreservesLauncherProfilesAsync),
         ("lazy pack with versions at archive root is recognized", LazyPackRootLayoutAsync),
@@ -851,6 +853,9 @@ internal static partial class Program
         Directory.CreateDirectory(Path.Combine(customRoot, "versions"));
         Assert.Equal(customRoot, GameDirectoryLayout.Resolve(customRoot));
         Assert.True(GameDirectoryLayout.HasGameFiles(customRoot), "包含 versions 的目录应识别为游戏根目录");
+        return Task.CompletedTask;
+    }
+
     private static Task NeoForgePrefixAsync()
     {
         Assert.Equal("20.2.", LoaderVersionChecker.GetNeoForgeVersionPrefix("1.20.2"));

@@ -1,4 +1,4 @@
-using Optifine.Installer;
+﻿using Optifine.Installer;
 using QuickMinecraftDownloader.Models;
 using QuickMinecraftDownloader.Services;
 using System.Diagnostics;
@@ -24,6 +24,7 @@ namespace QuickMinecraftDownloader
             _installationInProgress = installing;
             下载设置ToolStripMenuItem.Enabled = !installing;
             打开方式管理ToolStripMenuItem.Enabled = !installing;
+            右键菜单管理ToolStripMenuItem.Enabled = !installing;
             开始安装.Enabled = 整合包ToolStripMenuItem.Enabled = !installing;
             输出文件夹.Enabled = 选择文件夹.Enabled = 扫描文件夹.Enabled = !installing;
             GameVers.Enabled = GameVerPanel.Enabled = 刷新GameVer.Enabled = !installing;
@@ -99,7 +100,7 @@ namespace QuickMinecraftDownloader
         {
             if (!File.Exists(modpackPath))
             {
-                MessageBox.Show(this, "找不到要打开的 Modrinth 整合包文件。",
+                MessageBox.Show(this, "找不到要打开的整合包文件。",
                     "无法打开整合包", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1273,32 +1274,56 @@ namespace QuickMinecraftDownloader
             {
                 FileAssociationStatus status = ModrinthFileAssociation.GetStatus();
                 FileAssociationSettings settings = FileAssociationSettingsStore.Load();
-                bool enabled = settings.AssociateModrinthPack ?? status.IsAssociated;
-                using var dialog = new FileAssociationDialog(enabled, status);
+                using var dialog = new FileAssociationDialog(
+                    settings.AssociateModrinthPack ?? status.IsAssociated, status);
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
                 if (dialog.AssociateModrinthPack)
-                {
                     ModrinthFileAssociation.Associate(status.ExecutablePath);
-                    FileAssociationSettingsStore.Save(settings with { AssociateModrinthPack = true });
-                    MessageBox.Show(this,
-                        "已关联 .mrpack 文件。现在双击 Modrinth 整合包会使用 QMCD 打开，" +
-                        "并安装到最近使用的游戏目录。\n\n" +
-                        $"资源管理器中的“类型”显示为“{ModrinthFileAssociation.FriendlyTypeName}”。",
-                        "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
                 else
-                {
                     ModrinthFileAssociation.Dissociate();
-                    FileAssociationSettingsStore.Save(settings with { AssociateModrinthPack = false });
-                    MessageBox.Show(this, "已取消 .mrpack 文件关联。",
-                        "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+
+                FileAssociationSettingsStore.Save(settings with
+                {
+                    AssociateModrinthPack = dialog.AssociateModrinthPack
+                });
+                MessageBox.Show(this, "文件关联设置已保存。",
+                    "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "修改文件关联失败：\n" + ex.Message,
                     "打开方式管理", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void 右键菜单管理ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (_installationInProgress) return;
+            try
+            {
+                string executable = ModrinthFileAssociation.GetExecutablePath();
+                FileAssociationSettings settings = FileAssociationSettingsStore.Load();
+                using var dialog = new ContextMenuDialog(settings, executable,
+                    ModpackContextMenu.IsRegistered(".mrpack", executable),
+                    ModpackContextMenu.IsRegistered(".zip", executable));
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                ModpackContextMenu.SetEnabled(".mrpack", dialog.MrpackContextMenu, executable);
+                ModpackContextMenu.SetEnabled(".zip", dialog.ZipContextMenu, executable);
+                var configured = settings with
+                {
+                    MrpackContextMenu = dialog.MrpackContextMenu,
+                    ZipContextMenu = dialog.ZipContextMenu
+                };
+                FileAssociationSettingsStore.Save(configured);
+                MessageBox.Show(this, "右键菜单设置已保存。",
+                    "右键菜单管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "修改右键菜单失败：\n" + ex.Message,
+                    "右键菜单管理", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

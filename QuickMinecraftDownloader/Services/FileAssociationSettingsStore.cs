@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace QuickMinecraftDownloader.Services;
 
-/// <summary>保存文件关联开关。配置不存在时返回 null 属性，以便首次启动自动关联。</summary>
+/// <summary>保存文件关联及右键菜单开关。配置不存在时返回 null 属性，以便首次启动自动注册。</summary>
 public static class FileAssociationSettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

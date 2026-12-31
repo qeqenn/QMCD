@@ -14,7 +14,7 @@ namespace QuickMinecraftDownloader
 
             try
             {
-                // 首次使用自动关联；以后只要用户没有禁用，启动时就检查并修复失效关联。
+                // 首次使用自动注册；以后只检查并修复用户没有禁用的文件关联和右键菜单。
                 FileAssociationStartup.EnsureConfiguredAssociation();
             }
             catch (FileNotFoundException)
@@ -23,23 +23,17 @@ namespace QuickMinecraftDownloader
             }
             catch (Exception ex)
             {
-                MessageBox.Show("无法设置或修复 .mrpack 文件关联：\n" + ex.Message +
-                    "\n你仍可在“选项 → 设置 → 打开方式管理”中重试。",
-                    "文件关联", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("无法设置或修复文件关联及右键菜单：\n" + ex.Message +
+                    "\n你仍可在“选项 → 设置”中的“打开方式管理...”或“右键菜单管理...”中重试。",
+                    "文件关联与右键菜单", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
 
             InstallationRequest? installation = null;
             string? openedModpackPath = null;
             try
             {
-                if (args.Length == 1 &&
-                    string.Equals(Path.GetExtension(args[0]), ".mrpack", StringComparison.OrdinalIgnoreCase))
-                {
-                    openedModpackPath = Path.GetFullPath(args[0]);
-                    if (!File.Exists(openedModpackPath))
-                        throw new ArgumentException("找不到要打开的 Modrinth 整合包文件。", nameof(args));
-                }
-                else
+                openedModpackPath = InstallationRequest.ParseOpenedModpackPath(args);
+                if (openedModpackPath is null)
                 {
                     installation = InstallationRequest.ParseArguments(args);
                 }

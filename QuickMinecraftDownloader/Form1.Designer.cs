@@ -1,4 +1,4 @@
-namespace QuickMinecraftDownloader
+﻿namespace QuickMinecraftDownloader
 {
     partial class Form1
     {
@@ -41,6 +41,7 @@ namespace QuickMinecraftDownloader
             CurseForgeApiKeyToolStripMenuItem = new ToolStripMenuItem();
             下载设置ToolStripMenuItem = new ToolStripMenuItem();
             打开方式管理ToolStripMenuItem = new ToolStripMenuItem();
+            右键菜单管理ToolStripMenuItem = new ToolStripMenuItem();
             安装ToolStripMenuItem = new ToolStripMenuItem();
             java运行时ToolStripMenuItem = new ToolStripMenuItem();
             整合包ToolStripMenuItem = new ToolStripMenuItem();
@@ -131,7 +132,7 @@ namespace QuickMinecraftDownloader
             // 
             // 设置ToolStripMenuItem
             //
-            设置ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { CurseForgeApiKeyToolStripMenuItem, 下载设置ToolStripMenuItem, 打开方式管理ToolStripMenuItem });
+            设置ToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { CurseForgeApiKeyToolStripMenuItem, 下载设置ToolStripMenuItem, 打开方式管理ToolStripMenuItem, 右键菜单管理ToolStripMenuItem });
             设置ToolStripMenuItem.Name = "设置ToolStripMenuItem";
             设置ToolStripMenuItem.Size = new Size(100, 22);
             设置ToolStripMenuItem.Text = "设置";
@@ -156,6 +157,13 @@ namespace QuickMinecraftDownloader
             打开方式管理ToolStripMenuItem.Size = new Size(203, 22);
             打开方式管理ToolStripMenuItem.Text = "打开方式管理...";
             打开方式管理ToolStripMenuItem.Click += 打开方式管理ToolStripMenuItem_Click;
+            //
+            // 右键菜单管理ToolStripMenuItem
+            //
+            右键菜单管理ToolStripMenuItem.Name = "右键菜单管理ToolStripMenuItem";
+            右键菜单管理ToolStripMenuItem.Size = new Size(203, 22);
+            右键菜单管理ToolStripMenuItem.Text = "右键菜单管理...";
+            右键菜单管理ToolStripMenuItem.Click += 右键菜单管理ToolStripMenuItem_Click;
             //
             // 安装ToolStripMenuItem
             // 
@@ -528,6 +536,7 @@ namespace QuickMinecraftDownloader
         private ToolStripMenuItem 设置ToolStripMenuItem;
         private ToolStripMenuItem CurseForgeApiKeyToolStripMenuItem;
         private ToolStripMenuItem 下载设置ToolStripMenuItem;
+        private ToolStripMenuItem 右键菜单管理ToolStripMenuItem;
         private ToolStripMenuItem 打开方式管理ToolStripMenuItem;
         private PictureBox 堆肥桶;
         private System.Windows.Forms.Timer timer1;

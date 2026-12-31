@@ -11,11 +11,25 @@ internal static partial class Program
 
         FileAssociationSettings missing = FileAssociationSettingsStore.Load(path);
         Assert.True(missing.AssociateModrinthPack is null, "配置不存在时应视为首次使用（null）");
+        Assert.True(missing.MrpackContextMenu is null && missing.ZipContextMenu is null,
+            "新菜单开关在首次使用时应为 null");
 
         FileAssociationSettingsStore.Save(new FileAssociationSettings { AssociateModrinthPack = false }, path);
         Assert.Equal(false, FileAssociationSettingsStore.Load(path).AssociateModrinthPack);
         FileAssociationSettingsStore.Save(new FileAssociationSettings { AssociateModrinthPack = true }, path);
         Assert.Equal(true, FileAssociationSettingsStore.Load(path).AssociateModrinthPack);
+        Assert.True(FileAssociationSettingsStore.Load(path).MrpackContextMenu is null,
+            "旧设置缺少右键菜单开关时应自动兼容");
+
+        var menus = new FileAssociationSettings
+        {
+            AssociateModrinthPack = false, MrpackContextMenu = true, ZipContextMenu = false
+        };
+        FileAssociationSettingsStore.Save(menus, path);
+        Assert.Equal(menus, FileAssociationSettingsStore.Load(path));
+        menus = menus with { MrpackContextMenu = false, ZipContextMenu = true };
+        FileAssociationSettingsStore.Save(menus, path);
+        Assert.Equal(menus, FileAssociationSettingsStore.Load(path));
 
         await File.WriteAllTextAsync(path, "{broken json");
         Assert.True(FileAssociationSettingsStore.Load(path).AssociateModrinthPack is null,
