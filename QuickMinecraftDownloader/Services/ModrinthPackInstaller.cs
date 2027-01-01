@@ -58,7 +58,7 @@ public static class ModrinthPackInstaller
             string instanceId = ModpackInstance.GetId(index);
             string instanceDir = Path.Combine(mcDir, "versions", instanceId);
             var overrides = ReadOverrides(archive);
-            ValidateFileTree(files.Select(f => f.RelativePath).Concat(overrides.Select(f => f.RelativePath)), instanceId);
+            ModpackInstance.ValidateFileTree(files.Select(f => f.RelativePath).Concat(overrides.Select(f => f.RelativePath)), instanceId);
             // 安装前检查现有目标及启动配置，避免下载完才发现不能安全应用。
             foreach (string path in files.Select(f => f.RelativePath).Concat(overrides.Select(f => f.RelativePath)))
                 ModpackInstance.EnsureSafeTarget(mcDir, ModpackInstance.ResolvePath(instanceDir, path));
@@ -144,9 +144,10 @@ public static class ModrinthPackInstaller
 
             var installedPaths = files.Select(f => f.RelativePath).Concat(overrides.Select(f => f.RelativePath))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            foreach (string stagedFile in Directory.EnumerateFiles(stagingDir, "*", SearchOption.AllDirectories))
+            foreach (string relative in installedPaths)
             {
-                string relative = Path.GetRelativePath(stagingDir, stagedFile);
+                string stagedFile = ModpackInstance.ResolvePath(stagingDir, relative);
+                if (!File.Exists(stagedFile)) continue; // 已校验复用的文件无需再次复制。
                 string target = ModpackInstance.ResolvePath(instanceDir, relative);
                 ModpackInstance.EnsureSafeTarget(mcDir, target);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -309,25 +310,6 @@ public static class ModrinthPackInstaller
             files.Add(new OverrideFile(entry, relative, client));
         }
         return files;
-    }
-
-    private static void ValidateFileTree(IEnumerable<string> paths, string instanceId)
-    {
-        var files = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in files)
-        {
-            if (path.Equals(instanceId + ".json", StringComparison.OrdinalIgnoreCase) ||
-                path.Equals(instanceId + ".jar", StringComparison.OrdinalIgnoreCase) ||
-                path.Equals(ModpackInstance.MetadataFileName, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"整合包文件占用实例配置路径：{path}");
-            int separator = path.LastIndexOf('/');
-            while (separator >= 0)
-            {
-                if (files.Contains(path[..separator]))
-                    throw new InvalidDataException($"整合包文件与目录路径冲突：{path}");
-                separator = path.LastIndexOf('/', separator - 1);
-            }
-        }
     }
 
     private static async Task<bool> MatchesAsync(string path, PackFile file, CancellationToken cancellationToken)

@@ -110,7 +110,7 @@ public static class CurseForgePackInstaller
                 throw new InvalidDataException("CurseForge 清单中存在重复的模组文件。");
 
             var overridePaths = overrides.Select(f => f.RelativePath).ToList();
-            ValidateFileTree(overridePaths, instanceId);
+            ModpackInstance.ValidateFileTree(overridePaths, instanceId);
             foreach (string path in overridePaths)
                 ModpackInstance.EnsureSafeTarget(mcDir, ModpackInstance.ResolvePath(instanceDir, path));
             await ModpackInstance.ReadLauncherProfilesAsync(mcDir);
@@ -150,7 +150,7 @@ public static class CurseForgePackInstaller
                         if (installedPaths.Contains(relative, StringComparer.OrdinalIgnoreCase) ||
                             overridePaths.Contains(relative, StringComparer.OrdinalIgnoreCase))
                             throw new InvalidDataException($"CurseForge 文件路径冲突：{relative}");
-                        ValidateFileTree(installedPaths.Concat(overridePaths).Append(relative), instanceId);
+                        ModpackInstance.ValidateFileTree(installedPaths.Concat(overridePaths).Append(relative), instanceId);
                         ModpackInstance.EnsureSafeTarget(mcDir, ModpackInstance.ResolvePath(instanceDir, relative));
                         installedPaths.Add(relative);
                     }
@@ -218,10 +218,11 @@ public static class CurseForgePackInstaller
                 installedPaths.Add(file.RelativePath);
             }
 
-            ValidateFileTree(installedPaths, instanceId);
-            foreach (string stagedFile in Directory.EnumerateFiles(stagingDir, "*", SearchOption.AllDirectories))
+            ModpackInstance.ValidateFileTree(installedPaths, instanceId);
+            foreach (string relative in installedPaths.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                string relative = Path.GetRelativePath(stagingDir, stagedFile).Replace(Path.DirectorySeparatorChar, '/');
+                string stagedFile = ModpackInstance.ResolvePath(stagingDir, relative);
+                if (!File.Exists(stagedFile)) continue; // 已校验复用的文件无需再次复制。
                 string target = ModpackInstance.ResolvePath(instanceDir, relative);
                 ModpackInstance.EnsureSafeTarget(mcDir, target);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -428,25 +429,6 @@ public static class CurseForgePackInstaller
             files.Add(new OverrideFile(entry, relative));
         }
         return files;
-    }
-
-    private static void ValidateFileTree(IEnumerable<string> paths, string instanceId)
-    {
-        var files = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in files)
-        {
-            if (path.Equals(instanceId + ".json", StringComparison.OrdinalIgnoreCase) ||
-                path.Equals(instanceId + ".jar", StringComparison.OrdinalIgnoreCase) ||
-                path.Equals(ModpackInstance.MetadataFileName, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"整合包文件占用实例配置路径：{path}");
-            int separator = path.LastIndexOf('/');
-            while (separator >= 0)
-            {
-                if (files.Contains(path[..separator]))
-                    throw new InvalidDataException($"整合包文件与目录路径冲突：{path}");
-                separator = path.LastIndexOf('/', separator - 1);
-            }
-        }
     }
 
     private static void ValidateVersion(string version)

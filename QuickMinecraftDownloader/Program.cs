@@ -10,6 +10,12 @@ namespace QuickMinecraftDownloader
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == OptifineInstallation.WorkerArgument)
+            {
+                Environment.ExitCode = OptifineInstallation.RunWorkerAsync(args).GetAwaiter().GetResult();
+                return;
+            }
+
             ApplicationConfiguration.Initialize();
 
             try

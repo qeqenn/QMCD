@@ -14,6 +14,12 @@ namespace QuickMinecraftDownloader.Services
 
         private sealed record NestedCandidate(ZipArchiveEntry Entry, string Kind, int Depth);
 
+        private sealed class NestedSearchState
+        {
+            public int RemainingCandidates { get; set; } = MaxNestedCandidates;
+            public bool DepthLimitReached { get; set; }
+        }
+
         /// <summary>
         /// 安装整合包的总入口。
         /// 支持：Modrinth .mrpack、CurseForge ZIP（根目录 manifest.json）、
@@ -35,6 +41,7 @@ namespace QuickMinecraftDownloader.Services
             CancellationToken cancellationToken = default,
             int nestingDepth = 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!File.Exists(modpackFilePath))
                 throw new FileNotFoundException("找不到整合包文件", modpackFilePath);
 
@@ -97,10 +104,9 @@ namespace QuickMinecraftDownloader.Services
                     return await LazyPackInstaller.InstallAsync(zipPath, mcDir, reportProgress, cancellationToken);
                 }
 
-                int remainingCandidates = MaxNestedCandidates;
-                bool depthLimitReached = false;
-                NestedCandidate? nested = FindNestedPack(archive, nestingDepth,
-                    ref remainingCandidates, ref depthLimitReached);
+                var search = new NestedSearchState();
+                NestedCandidate? nested = await FindNestedPackAsync(archive, nestingDepth,
+                    search, cancellationToken);
                 if (nested is not null)
                 {
                     return await InstallNestedAsync(nested, zipPath, mcDir, reportProgress,
@@ -108,7 +114,7 @@ namespace QuickMinecraftDownloader.Services
                         downloadSettings, cancellationToken, nestingDepth);
                 }
 
-                if (depthLimitReached)
+                if (search.DepthLimitReached)
                     throw new InvalidDataException($"嵌套层级过多（超过 {MaxNestingDepth} 层），已停止安装。");
 
                 throw new InvalidDataException(
@@ -123,12 +129,13 @@ namespace QuickMinecraftDownloader.Services
                 string.Equals(e.FullName.Replace('\\', '/'), fileName, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>在 ZIP 中查找作为整合包的内嵌文件（.mrpack，或内容像 CurseForge/Modrinth/懒人包 的 .zip）。</summary>
-        private static NestedCandidate? FindNestedPack(ZipArchive archive, int nestingDepth,
-            ref int remainingCandidates, ref bool depthLimitReached)
+        private static async Task<NestedCandidate?> FindNestedPackAsync(ZipArchive archive, int nestingDepth,
+            NestedSearchState search, CancellationToken cancellationToken)
         {
             var candidates = new List<NestedCandidate>();
             foreach (ZipArchiveEntry entry in archive.Entries)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string name = entry.FullName.Replace('\\', '/');
                 if (name.EndsWith('/')) continue;
                 string lower = name.ToLowerInvariant();
@@ -138,7 +145,7 @@ namespace QuickMinecraftDownloader.Services
                 if ((!isMrpack && !isZip) || entry.Length > MaxNestedPackBytes) continue;
                 if (nestingDepth >= MaxNestingDepth)
                 {
-                    depthLimitReached = true;
+                    search.DepthLimitReached = true;
                     continue;
                 }
 
@@ -149,10 +156,10 @@ namespace QuickMinecraftDownloader.Services
                 else
                 {
                     // 整次识别共享候选预算，避免多层容器将探测次数成倍放大。
-                    if (remainingCandidates <= 0) break;
-                    remainingCandidates--;
-                    string? kind = SniffNestedZip(entry, nestingDepth + 1,
-                        ref remainingCandidates, ref depthLimitReached);
+                    if (search.RemainingCandidates <= 0) break;
+                    search.RemainingCandidates--;
+                    string? kind = await SniffNestedZipAsync(entry, nestingDepth + 1,
+                        search, cancellationToken);
                     if (kind is not null)
                         candidates.Add(new NestedCandidate(entry, kind, depth));
                 }
@@ -165,23 +172,48 @@ namespace QuickMinecraftDownloader.Services
         }
 
         /// <summary>打开内嵌 ZIP 判断其是否为可安装的包，返回类型标识；无法识别时返回 null。</summary>
-        private static string? SniffNestedZip(ZipArchiveEntry entry, int nestingDepth,
-            ref int remainingCandidates, ref bool depthLimitReached)
+        private static async Task<string?> SniffNestedZipAsync(ZipArchiveEntry entry, int nestingDepth,
+            NestedSearchState search, CancellationToken cancellationToken)
         {
             try
             {
-                using Stream stream = entry.Open();
-                using var inner = new ZipArchive(stream, ZipArchiveMode.Read);
+                string tempPath = Path.Combine(Path.GetTempPath(), "qmcd-nested-probe-" + Guid.NewGuid().ToString("N") + ".zip");
+                // ZipArchive 会完整缓冲不可定位流；使用磁盘暂存，并在所有退出路径上自动删除。
+                await using var staged = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite,
+                    FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+                await CopyNestedEntryAsync(entry, staged, cancellationToken);
+                staged.Position = 0;
+                using var inner = new ZipArchive(staged, ZipArchiveMode.Read, leaveOpen: true);
                 if (HasRootFile(inner, "manifest.json")) return "curseforge";
                 if (HasRootFile(inner, "modrinth.index.json")) return "mrpack";
                 if (LazyPackInstaller.Detect(inner) is not null) return "lazy";
-                return FindNestedPack(inner, nestingDepth, ref remainingCandidates, ref depthLimitReached)
+                return await FindNestedPackAsync(inner, nestingDepth, search, cancellationToken)
                     is not null ? "nested" : null;
             }
-            catch (Exception)
+            catch (InvalidDataException)
             {
                 // 内嵌 ZIP 损坏或无法解析时视为普通文件，不作为整合包处理。
                 return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException($"无法读取或暂存嵌套 ZIP「{entry.FullName}」：{ex.Message}", ex);
+            }
+        }
+
+        private static async Task CopyNestedEntryAsync(ZipArchiveEntry entry, Stream destination,
+            CancellationToken cancellationToken)
+        {
+            await using Stream source = entry.Open();
+            byte[] buffer = new byte[81920];
+            long copied = 0;
+            int count;
+            while ((count = await source.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                copied += count;
+                if (copied > MaxNestedPackBytes)
+                    throw new InvalidDataException($"嵌套包文件过大：{entry.FullName}");
+                await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
             }
         }
 
@@ -220,10 +252,9 @@ namespace QuickMinecraftDownloader.Services
             try
             {
                 reportProgress(1, $"检测到嵌套{kindLabel}：{innerName}（位于 {outerName}），正在解压...");
-                await using (Stream source = candidate.Entry.Open())
                 await using (var destination = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    await source.CopyToAsync(destination, cancellationToken);
+                    await CopyNestedEntryAsync(candidate.Entry, destination, cancellationToken);
                 }
                 reportProgress(3, $"嵌套{kindLabel}解压完成，开始安装...");
 

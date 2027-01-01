@@ -1,5 +1,4 @@
-﻿using Optifine.Installer;
-using QuickMinecraftDownloader.Models;
+﻿using QuickMinecraftDownloader.Models;
 using QuickMinecraftDownloader.Services;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -614,31 +613,6 @@ namespace QuickMinecraftDownloader
         };
 
 
-        private async Task DownloadFileWithFallbackAsync(
-    string[] urls, string savePath, Action<int>? progress = null)
-        {
-            Exception? lastEx = null;
-
-            foreach (var url in urls)
-            {
-                try
-                {
-                    System.Diagnostics.Debug.WriteLine($"[Download] 尝试：{url}");
-                    await DownloadFileAsync(url, savePath, progress);
-                    System.Diagnostics.Debug.WriteLine($"[Download] 成功：{url}");
-                    return; // 下载成功就退出
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    lastEx = ex;
-                    System.Diagnostics.Debug.WriteLine($"[Download] 失败：{url} | {ex.Message}");
-                    // 下载器只替换校验成功的文件，失败的临时文件会自动清理。
-                }
-            }
-
-            throw new Exception($"所有下载源均失败，最后一次错误：{lastEx?.Message}");
-        }
-
         /// <summary>
         /// 下载指定版本到 .minecraft 目录。
         /// </summary>
@@ -864,37 +838,31 @@ namespace QuickMinecraftDownloader
     string mcVersion, string forgeVersion, string mcDir,
     Action<ProgressBarStyle, int, string> updateUi)
         {
-            string fullVersion = InstalledVersionService.GetForgeArtifactVersion(mcVersion, forgeVersion);
-
-            string installerName = $"forge-{fullVersion}-installer.jar";
-
-            // 👇 提供多个下载源：BMCLAPI 镜像优先，官方源兜底
-            var downloadUrls = new[]
-            {
-        // 1. BMCLAPI 镜像（国内极速）
-        $"https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/{fullVersion}/{installerName}",
-        // 2. ForgeCDN（你之前验证过能通的官方 CDN）
-        $"https://maven.minecraftforge.net/net/minecraftforge/forge/{fullVersion}/{installerName}",
-        // 3. 官方 Maven 源
-        $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{fullVersion}/{installerName}"
-    };
-
-            updateUi(ProgressBarStyle.Blocks, 0, $"准备下载 Forge {fullVersion} 安装包...");
-
+            string installerUrl = ForgeDownloads.GetInstallerUrl(mcVersion, forgeVersion);
+            string installerName = Path.GetFileName(new Uri(installerUrl).LocalPath);
+            updateUi(ProgressBarStyle.Blocks, 0, "准备 Forge 安装包...");
             string installerPath = Path.Combine(Path.GetTempPath(), $"qmcd-{Guid.NewGuid():N}-{installerName}");
-
-            // 使用多源回退下载
-            await DownloadFileWithFallbackAsync(downloadUrls, installerPath, percent =>
+            try
             {
-                updateUi(ProgressBarStyle.Blocks, percent, $"下载 Forge installer {percent}%");
-            });
+                int lastPercent = -1;
+                await ForgeDownloads.DownloadAsync(installerUrl, installerPath, progress: (bytes, total) =>
+                {
+                    int percent = total is > 0 ? (int)Math.Min(100, bytes * 100d / total.Value) : 0;
+                    if (percent == lastPercent) return;
+                    lastPercent = percent;
+                    updateUi(ProgressBarStyle.Blocks, percent, $"下载 Forge installer {percent}%");
+                }, settings: _downloadSettings, installer: true);
 
-            updateUi(ProgressBarStyle.Marquee, 0, "正在运行 Forge 安装器...");
-
-            // 注意：新版 Forge 如果依然报错，可以尝试把 "--installClient" 改成 "--install-client"
-            await RunJavaInstallerAsync(installerPath, $"--installClient \"{mcDir}\"");
-
-            File.Delete(installerPath);
+                await ForgeDownloads.PrepareLibrariesAsync(installerPath, mcDir, (done, total, file) =>
+                    updateUi(ProgressBarStyle.Blocks, done * 100 / total,
+                        $"准备 Forge 依赖 ({done}/{total}) {file}"), settings: _downloadSettings);
+                updateUi(ProgressBarStyle.Marquee, 0, "正在运行 Forge 安装器...");
+                await RunJavaInstallerAsync(installerPath, $"--installClient \"{mcDir}\"");
+            }
+            finally
+            {
+                if (File.Exists(installerPath)) File.Delete(installerPath);
+            }
             updateUi(ProgressBarStyle.Blocks, 100, "Forge 安装完成");
         }
 
@@ -904,27 +872,31 @@ namespace QuickMinecraftDownloader
         {
             updateUi(ProgressBarStyle.Blocks, 0, "准备 NeoForge 安装包...");
 
-            // NeoForge 1.20.1 仍使用 forge artifact，后续版本才使用 neoforge。
-            string artifact = mcVersion == "1.20.1" ? "forge" : "neoforge";
-            string artifactVersion = mcVersion == "1.20.1"
-                ? InstalledVersionService.GetForgeArtifactVersion(mcVersion, neoVersion) : neoVersion;
-            string installerName = $"{artifact}-{artifactVersion}-installer.jar";
-            string installerUrl = $"https://maven.neoforged.net/releases/net/neoforged/{artifact}/" +
-                                  $"{artifactVersion}/{installerName}";
+            string installerUrl = NeoForgeDownloads.GetInstallerUrl(mcVersion, neoVersion);
+            string installerName = Path.GetFileName(new Uri(installerUrl).LocalPath);
             string installerPath = Path.Combine(Path.GetTempPath(), $"qmcd-{Guid.NewGuid():N}-{installerName}");
-
-            int lastPercent = -1;
-            await DownloadFileAsync(installerUrl, installerPath, percent =>
+            try
             {
-                if (percent == lastPercent) return;
-                lastPercent = percent;
-                updateUi(ProgressBarStyle.Blocks, percent, $"下载 NeoForge installer {percent}%");
-            });
+                int lastPercent = -1;
+                await NeoForgeDownloads.DownloadAsync(installerUrl, installerPath, progress: (bytes, total) =>
+                {
+                    int percent = total is > 0 ? (int)Math.Min(100, bytes * 100d / total.Value) : 0;
+                    if (percent == lastPercent) return;
+                    lastPercent = percent;
+                    updateUi(ProgressBarStyle.Blocks, percent, $"下载 NeoForge installer {percent}%");
+                }, settings: _downloadSettings, installer: true);
 
-            updateUi(ProgressBarStyle.Marquee, 0, "正在运行 NeoForge 安装器...");
-            await RunJavaInstallerAsync(installerPath, $"--installClient \"{mcDir}\"");
-
-            File.Delete(installerPath);
+                // 提前缓存并校验 Maven 依赖，Java 安装器会复用，避免内部下载直连失败。
+                await NeoForgeDownloads.PrepareLibrariesAsync(installerPath, mcDir, (done, total, file) =>
+                    updateUi(ProgressBarStyle.Blocks, done * 100 / total,
+                        $"准备 NeoForge 依赖 ({done}/{total}) {file}"), settings: _downloadSettings);
+                updateUi(ProgressBarStyle.Marquee, 0, "正在运行 NeoForge 安装器...");
+                await RunJavaInstallerAsync(installerPath, $"--installClient \"{mcDir}\"");
+            }
+            finally
+            {
+                if (File.Exists(installerPath)) File.Delete(installerPath);
+            }
             updateUi(ProgressBarStyle.Blocks, 100, "NeoForge 安装完成");
         }
 
@@ -939,46 +911,14 @@ namespace QuickMinecraftDownloader
 
             try
             {
-                // 💡 新增：提前清理可能存在的旧文件
-                // 假设库下载的文件名格式就是 optifineVersion + ".jar" (或者它内部自己拼的)
-                // 我们可以尝试清理整个 Temp 目录下以此命名的文件
-                string[] possibleTempFiles = Directory.GetFiles(Path.GetTempPath(), "*OptiFine*.jar");
-                foreach (var file in possibleTempFiles)
-                {
-                    try
-                    {
-                        // 使用 FileShare.None 尝试独占打开，如果失败说明被占用
-                        using (var fs = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                        {
-                            fs.Close();
-                        }
-                        File.Delete(file);
-                        System.Diagnostics.Debug.WriteLine($"[Optifine] 成功清理旧临时文件: {file}");
-                    }
-                    catch (IOException)
-                    {
-                        // 如果文件被占用（比如杀毒软件），暂时忽略，留给库自己处理（或者弹窗提示）
-                        System.Diagnostics.Debug.WriteLine($"[Optifine] 文件被占用，无法清理: {file}");
-                    }
-                    catch { /* 忽略其他清理错误 */ }
-                }
-
-                var installer = new OptifineInstaller(new HttpClient());
-                var allVersions = await installer.GetOptifineVersionsAsync();
-
-                var selected = LoaderVersionChecker.SelectOptifineVersion(allVersions, mcVersion, optifineVersion);
-
-                System.Diagnostics.Debug.WriteLine($"[Optifine] 准备安装: {selected.Version}");
-
-                // 调用库的安装方法
-                await installer.InstallOptifineAsync(mcDir, selected);
+                await OptifineInstallation.InstallAsync(mcVersion, optifineVersion, mcDir);
 
                 updateUi(ProgressBarStyle.Blocks, 100, "OptiFine 安装完成");
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[Optifine] 安装失败: {ex}");
-                throw new Exception($"OptiFine 安装失败: {ex.Message}");
+                throw new Exception($"OptiFine 安装失败: {ex.Message}", ex);
             }
         }
 
@@ -1042,24 +982,6 @@ namespace QuickMinecraftDownloader
             }
 
             return null;
-        }
-
-        private async Task DownloadFileAsync(string url, string savePath, Action<int>? progress = null)
-        {
-            int highestPercent = -1;
-            bool verified = await ModInstaller.DownloadAndVerifyAsync(url, savePath,
-                progress: (bytes, total) =>
-                {
-                    if (total is > 0)
-                    {
-                        int percent = (int)Math.Min(100, bytes * 100d / total.Value);
-                        if (percent <= highestPercent) return;
-                        highestPercent = percent;
-                        progress?.Invoke(percent);
-                    }
-                }, httpClient: _http, downloadSettings: _downloadSettings);
-            if (!verified) throw new InvalidDataException("下载文件大小校验失败。");
-            progress?.Invoke(100);
         }
 
         private void 历史记录ToolStripMenuItem_Click(object sender, EventArgs e)

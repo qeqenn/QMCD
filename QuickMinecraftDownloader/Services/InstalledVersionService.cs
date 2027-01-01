@@ -308,8 +308,11 @@ namespace QuickMinecraftDownloader.Services
 
                 var coordinates = libraries.Where(c => c.Group == "net.minecraftforge" &&
                     (c.Artifact == "forge" || c.Artifact == "fmlloader")).ToList();
+                // ForgeBootstrap profiles also declare the patched client JAR alongside universal.
+                // It identifies the same exact Forge build, rather than a conflicting loader.
                 return coordinates.Count > 0 && coordinates.All(c =>
-                    (c.Classifier.Length == 0 || c.Classifier == "universal") && c.Version == expected);
+                    (c.Classifier.Length == 0 || c.Classifier == "universal" ||
+                     (c.Artifact == "forge" && c.Classifier == "client")) && c.Version == expected);
             }
 
             List<string> neoArguments = GetArgumentValues(gameArguments, "--fml.neoForgeVersion");

@@ -115,6 +115,30 @@ internal static class ModpackInstance
         await WriteJsonAsync(mcDir, GetLauncherProfilesPath(mcDir), launcher);
     }
 
+    internal static void ValidateFileTree(IEnumerable<string> paths, string instanceId)
+    {
+        var files = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            instanceId + ".json", instanceId + ".jar", MetadataFileName
+        };
+        foreach (string path in files)
+        {
+            if (reserved.Contains(path))
+                throw new InvalidDataException($"整合包文件占用实例配置路径：{path}");
+            int separator = path.LastIndexOf('/');
+            while (separator >= 0)
+            {
+                string parent = path[..separator];
+                if (reserved.Contains(parent))
+                    throw new InvalidDataException($"整合包目录占用实例配置路径：{path}");
+                if (files.Contains(parent))
+                    throw new InvalidDataException($"整合包文件与目录路径冲突：{path}");
+                separator = path.LastIndexOf('/', separator - 1);
+            }
+        }
+    }
+
     internal static string NormalizeRelativePath(string path)
     {
         if (string.IsNullOrWhiteSpace(path))

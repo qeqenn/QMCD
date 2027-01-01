@@ -42,9 +42,27 @@ internal static partial class Program
         ("lightweight loader endpoint metadata and Forge artifact normalization", LightweightLoaderAsync),
         ("missing files, zero-byte files and overrides-only packs", MissingFilesAndEmptyPacksAsync),
         ("Fabric Forge NeoForge Quilt exact loader coordinates", LoaderCoordinateMatrixAsync),
+        ("real Forge installer profiles accept exact client classifier coordinates", InstalledForgeClientProfilesAsync),
+        ("Forge client profile recognition still rejects version and loader conflicts", InstalledForgeRejectConflictsAsync),
+        ("both pack formats publish real Forge client profiles after installation", InstalledForgePackPublishingAsync),
+        ("Forge metadata prefers mirrors and falls back on stale metadata and network failures", ForgeMetadataAndSourcesAsync),
+        ("Forge installers fall back from mirror failures and invalid downloads", ForgeDownloadFallbackAsync),
+        ("Forge dependencies use mirrors, verify content and reuse valid cache", ForgePrepareLibrariesAsync),
+        ("Forge dependency downloads honor concurrency and serialize progress", ForgeParallelLibrariesAsync),
+        ("Forge dependency failure and cancellation drain workers and preserve existing files", ForgeParallelFailureAndCancellationAsync),
+        ("Forge legacy versionInfo installers remain compatible", ForgeLegacyInstallerAsync),
+        ("Forge small dependencies avoid extra range connections", ForgeSmallLibraryTransfersAsync),
+        ("Forge response timeout changes stalled sources and allows healthy streams", ForgeResponseTimeoutAsync),
         ("NeoForge version prefix supports versions without a patch number", NeoForgePrefixAsync),
         ("NeoForge legacy 1.20.1 versions and numeric ordering", NeoForgeVersionOrderingAsync),
+        ("NeoForge metadata prefers mirrors and falls back after timeouts and malformed XML", NeoForgeMetadataFallbackAsync),
+        ("NeoForge installers prefer mirrors and fall back after network, timeout and invalid content failures", NeoForgeDownloadFallbackAsync),
+        ("NeoForge downloads verify hashes and sizes, preserve targets and honor cancellation", NeoForgeVerificationAndCancellationAsync),
+        ("NeoForge caches installer and runtime Maven dependencies before Java installation", NeoForgePrepareLibrariesAsync),
         ("OptiFine filters exact Minecraft versions and validates installation selection", OptifineVersionMatchingAsync),
+        ("OptiFine isolates temporary files and cleans its own files on success and failure", OptifineTemporaryFilesAsync),
+        ("both pack formats reject reserved file paths and descendants before installation", ReservedModpackFileTreesAsync),
+        ("pack publishing copies only declared files and ignores temporary probes", StagingOnlyDeclaredFilesAsync),
         ("loader dropdown recovers after installation and stays disabled while installing", LoaderDropdownStateAsync),
         ("elevation preserves installation options and quotes paths without a shell", InstallationArgumentsAsync),
         ("elevation preserves download settings and rejects malformed settings arguments", ElevationDownloadSettingsAsync),
@@ -63,7 +81,9 @@ internal static partial class Program
         ("nested pack formats install through two and three ZIP wrappers", MultiLayerNestedPacksAsync),
         ("nested packs stop at the depth limit before installation", NestedDepthLimitAsync),
         ("nested corrupt and ordinary ZIP files are rejected", NestedInvalidArchivesAsync),
-        ("nested ZIP recognition honors its candidate limit", NestedCandidateLimitAsync)
+        ("nested ZIP recognition honors its candidate limit", NestedCandidateLimitAsync),
+        ("large nested ZIP recognition streams through disk with bounded memory", NestedZipStreamingAsync),
+        ("nested ZIP probing cleans up and preserves I/O and cancellation failures", NestedZipProbeFailuresAsync)
     };
 
     public static async Task<int> Main()

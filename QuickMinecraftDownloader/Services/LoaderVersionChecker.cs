@@ -127,26 +127,8 @@ namespace QuickMinecraftDownloader.Services
         }
 
         // ---------- Forge：精确前缀匹配 ----------
-        private static async Task<List<string>> GetForgeVersionsAsync(string mcVersion)
-        {
-            var urls = new[]
-            {
-        "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json",
-        "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.json",
-        "https://bsmirror.hkmc.online/maven/net/minecraftforge/forge/maven-metadata.json"
-    };
-
-            string json = await GetStringWithFallbackAsync(urls);
-            using var doc = JsonDocument.Parse(json);
-
-            if (!doc.RootElement.TryGetProperty(mcVersion, out var arr))
-                return new List<string>();
-
-            return SortLoaderVersions(arr.EnumerateArray()
-                .Select(x => x.GetString())
-                .OfType<string>()
-                .Where(v => !string.IsNullOrEmpty(v)));
-        }
+        private static Task<List<string>> GetForgeVersionsAsync(string mcVersion) =>
+            ForgeDownloads.GetVersionsAsync(mcVersion);
 
         /// <summary>
         /// 按版本号比较加载器版本：数字段按数值比较（21.1.172 &gt; 21.1.99），
@@ -229,15 +211,7 @@ namespace QuickMinecraftDownloader.Services
                 if (mcVersion == "1.20.1")
                     return await GetNeoForge1201VersionsAsync();
 
-                var urls = new[]
-{
-    "https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/maven-metadata.xml",
-    "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
-    "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml"
-};
-
-                string xml = await GetStringWithFallbackAsync(urls);
-                var doc = XDocument.Parse(xml);
+                var doc = await NeoForgeDownloads.GetMetadataAsync("neoforge");
                 var allVersions = doc.Descendants("version").Select(e => e.Value).ToList();
                 string expectedPrefix = GetNeoForgeVersionPrefix(mcVersion);
                 return string.IsNullOrEmpty(expectedPrefix)
@@ -255,13 +229,8 @@ namespace QuickMinecraftDownloader.Services
         // ---------- NeoForge 1.20.1：仍发布在 net.neoforged:forge 下 ----------
         private static async Task<List<string>> GetNeoForge1201VersionsAsync()
         {
-            var urls = new[]
-            {
-                "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml",
-                "https://bmclapi2.bangbang93.com/maven/net/neoforged/forge/maven-metadata.xml"
-            };
-            string xml = await GetStringWithFallbackAsync(urls);
-            return NormalizeNeoForge1201Versions(XDocument.Parse(xml).Descendants("version").Select(e => e.Value));
+            var doc = await NeoForgeDownloads.GetMetadataAsync("forge");
+            return NormalizeNeoForge1201Versions(doc.Descendants("version").Select(e => e.Value));
         }
 
         /// <summary>
